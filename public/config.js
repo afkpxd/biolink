@@ -34,8 +34,10 @@ window.PROFILE = {
 
   discordId: "", // live presence via Lanyard (join discord.gg/lanyard first)
 
-  // track: phonk | ambient | synthwave | custom | off.  "custom" plays the song uploaded in settings.
-  music: { track: "phonk", title: "", artist: "", src: "" },
+  // track: phonk | ambient | synthwave | custom | spotify | off.
+  // "custom" plays the song uploaded in settings; "spotify" plays the track link below.
+  // lyrics: LRC lines like "[00:12.50] words", or plain lines. Shown beside the card.
+  music: { track: "phonk", title: "", artist: "", src: "", spotify: "", lyrics: "", lyricOffset: 0 },
 
   boot: ["establishing connection", "bypassing firewall", "loading profile"],
   enterText: "click to enter",

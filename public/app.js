@@ -14,9 +14,9 @@
     fx: { scan: true, grain: true, embers: true, tilt: true },
     tune: { speed: 1, bright: 1, zoom: 1, react: 1, mouse: 1, vignette: 0.7, blur: 0 },
     amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1 },
-    show: { uid: true, clock: true, avatar: true, handle: true, bio: true, badges: true, socials: true, links: true, player: true, views: true, presence: true, boot: true },
+    show: { uid: true, clock: true, avatar: true, handle: true, bio: true, badges: true, socials: true, links: true, player: true, views: true, presence: true, boot: true, lyrics: true },
     badges: [], socials: [], links: [], discordId: "",
-    music: { track: "phonk", title: "", artist: "", src: "" },
+    music: { track: "phonk", title: "", artist: "", src: "", spotify: "", lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
   };
   // One level deep: nested objects (show, fx, music) merge, arrays and scalars replace.
@@ -130,6 +130,8 @@
     if (bioKey !== lines.join("\n")) { bioKey = lines.join("\n"); startTyping(lines); }
 
     $("player").hidden = !sh.player;
+    $("player").classList.toggle("sp", P.music.track === "spotify");
+    renderLyrics();
     const m = P.music, t = TRACKS[m.track];
     $("track-title").textContent = t ? t.title : m.track === "off" ? "no music" : m.title || "custom track";
     $("track-artist").textContent = t ? t.artist : m.track === "off" ? "" : m.artist || "";
@@ -715,8 +717,27 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
   };
 
   let ctx, master, analyser, freq, playing = false, stopTrack = null, media = null, trackKey = null;
+  let sp = null; // state of the Spotify embed, when that is the track
   const vol = $("vol");
-  const wantKey = () => `${P.music.track}|${P.music.src || ""}`;
+  const spotifyId = (s) => (/(?:track[/:])([A-Za-z0-9]{22})/.exec(s || "") || /^([A-Za-z0-9]{22})$/.exec((s || "").trim()) || [])[1] || "";
+  const wantKey = () => `${P.music.track}|${P.music.src || ""}|${P.music.track === "spotify" ? spotifyId(P.music.spotify) : ""}`;
+  let spotifyApi; // loads Spotify's embed controller once, on first use
+  const loadSpotifyApi = () => spotifyApi || (spotifyApi = new Promise((resolve) => {
+    window.onSpotifyIframeApiReady = resolve;
+    const s = document.createElement("script");
+    s.src = "https://open.spotify.com/embed/iframe-api/v1"; s.async = true;
+    document.head.append(s);
+  }));
+  // Where the current song is, in seconds, for the lyrics. Null when the track has no timeline.
+  function songTime() {
+    if (P.music.track === "custom" && media) return { t: media.currentTime, d: media.duration || 0 };
+    if (sp && sp.at) return { t: sp.pos + (sp.paused ? 0 : (performance.now() - sp.at) / 1000), d: sp.dur };
+    return null;
+  }
+  function restartSong() {
+    if (sp && sp.ctrl) { sp.want = true; sp.started = true; sp.ctrl.playFromStart(); }
+    else if (media) { media.currentTime = 0; setPlaying(true); }
+  }
 
   function initAudio() {
     if (ctx) return;
@@ -737,6 +758,33 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     if (m.track === "off") return;
     const out = ctx.createGain();
     out.connect(master);
+    if (m.track === "spotify") {
+      const id = spotifyId(m.spotify), host = $("sp-embed");
+      if (!id) return;
+      const s = sp = { pos: 0, dur: 0, at: 0, paused: true, ctrl: null, want: playing, started: false, dead: false };
+      const slot = el("div");
+      host.replaceChildren(slot); host.hidden = false;
+      loadSpotifyApi().then((api) => {
+        if (s.dead) return;
+        api.createController(slot, { uri: `spotify:track:${id}`, width: "100%", height: 80 }, (c) => {
+          if (s.dead) { c.destroy(); return; }
+          s.ctrl = c;
+          c.addListener("playback_update", (e) => {
+            const d = e.data || {};
+            s.pos = (d.position || 0) / 1000; s.dur = (d.duration || 0) / 1000; s.paused = !!d.isPaused; s.at = performance.now();
+            if (sp === s) { playing = !s.paused; document.body.classList.toggle("playing", playing); }
+          });
+          if (s.want) { s.started = true; c.play(); }
+        });
+      });
+      stopTrack = () => {
+        s.dead = true;
+        if (s.ctrl) s.ctrl.destroy();
+        if (sp === s) sp = null;
+        host.hidden = true; host.replaceChildren(); out.disconnect();
+      };
+      return;
+    }
     if (m.track === "custom") {
       if (!m.src) return;
       const a = new Audio();
@@ -763,7 +811,12 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     playing = on;
     document.body.classList.toggle("playing", on);
     try {
-      if (on) { await ctx.resume(); if (media) await media.play(); }
+      if (sp) {
+        // Spotify plays inside its own frame; our audio graph stays idle.
+        sp.want = on;
+        if (sp.ctrl) { if (!on) sp.ctrl.pause(); else if (sp.started) sp.ctrl.resume(); else { sp.started = true; sp.ctrl.play(); } }
+        await ctx.suspend();
+      } else if (on) { await ctx.resume(); if (media) await media.play(); }
       else { if (media) media.pause(); await ctx.suspend(); }
     } catch (e) {
       playing = false; document.body.classList.remove("playing");
@@ -774,6 +827,57 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
   function syncMusic() { if (ctx && trackKey !== wantKey()) setPlaying(playing); }
   $("play").addEventListener("click", () => setPlaying(!playing));
   vol.addEventListener("input", () => { if (master) master.gain.setTargetAtTime(+vol.value, ctx.currentTime, 0.03); });
+
+  // ── lyrics: timed lines that scroll beside the card ───────
+  const lyBox = $("lyrics"), lyTrack = $("ly-track");
+  let ly = { lines: [], synced: false }, lyKey = null, lyIdx = -2, lyEls = [];
+  // Accepts LRC ("[01:23.45] line") or plain text. Plain lines get spread evenly over the song.
+  function parseLyrics(text) {
+    const timed = [], plain = [];
+    String(text || "").split("\n").forEach((raw) => {
+      const stamps = [...raw.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)];
+      const body = raw.replace(/\[[^\]]*\]/g, "").trim();
+      if (stamps.length) stamps.forEach((m) => timed.push({ t: +m[1] * 60 + parseFloat(m[2].replace(":", ".")), text: body }));
+      else if (body) plain.push({ t: 0, text: body });
+    });
+    return timed.length ? { lines: timed.sort((a, b) => a.t - b.t), synced: true } : { lines: plain, synced: false };
+  }
+  function renderLyrics() {
+    const on = P.show.lyrics && (P.music.track === "custom" || P.music.track === "spotify");
+    const key = on ? P.music.lyrics || "" : "";
+    if (key !== lyKey) {
+      lyKey = key; ly = parseLyrics(key);
+      lyEls = ly.lines.map((l) => el("p", "", l.text || "· · ·"));
+      lyTrack.replaceChildren(...lyEls);
+    }
+    lyBox.hidden = !lyEls.length;
+    lyIdx = -2;
+  }
+  addEventListener("resize", () => (lyIdx = -2));
+  (function lyLoop() {
+    requestAnimationFrame(lyLoop);
+    if (!lyEls.length) return;
+    const s = songTime(), n = ly.lines.length;
+    let idx = -1, p = 0;
+    if (s) {
+      const t = s.t + (Number(P.music.lyricOffset) || 0);
+      const at = (i) => (ly.synced ? ly.lines[i].t : s.d ? (i / n) * s.d : Infinity);
+      for (let i = 0; i < n && at(i) <= t; i++) idx = i;
+      if (idx >= 0) { const a = at(idx), b = idx + 1 < n ? at(idx + 1) : a + 4; p = Math.min(1, (t - a) / Math.max(0.2, Math.min(b - a, 8))); }
+    }
+    if (idx !== lyIdx) {
+      lyIdx = idx;
+      const c = Math.max(0, idx);
+      lyEls.forEach((e, i) => {
+        const d = Math.abs(i - c);
+        e.classList.toggle("on", i === idx);
+        e.style.opacity = i === idx ? 1 : Math.max(0, 0.55 - d * 0.12);
+        e.style.filter = i === idx ? "" : `blur(${Math.min(3, d * 0.7)}px)`;
+      });
+      lyTrack.style.transform = `translateY(${-(lyEls[c].offsetTop + lyEls[c].offsetHeight / 2)}px)`;
+    }
+    if (idx >= 0) lyEls[idx].style.setProperty("--p", p.toFixed(3));
+  })();
 
   // ── visualiser + beat-reactive CSS ────────────────────────
   const viz = $("viz"), vc = viz.getContext("2d");
@@ -1063,7 +1167,7 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     // cards
     const cardNames = [["uid", "UID tag"], ["views", "View count"], ["clock", "Location + clock"], ["avatar", "Picture"], ["handle", "@handle line"],
       ["bio", "Bio"], ["badges", "Badges"], ["presence", "Discord presence"], ["socials", "Social icons"], ["links", "Link buttons"],
-      ["player", "Music player"], ["boot", "Terminal intro"]];
+      ["player", "Music player"], ["lyrics", "Lyrics"], ["boot", "Terminal intro"]];
     const grid = el("div", "toggles");
     cardNames.forEach(([k, label]) => grid.append(toggle(label, () => P.show[k], (v) => (P.show[k] = v))));
     const cards = [el("p", "muted", "Switch off anything you don't want on the page."), grid];
@@ -1128,12 +1232,98 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
       } catch { note.textContent = "Network error during upload."; }
     });
     song.note.textContent = P.music.src ? "A song is uploaded. Upload another to replace it." : "No song uploaded yet (max 20 MB).";
-    custom.append(group("Your song", song), pair(row("Title", titleIn), row("Artist", text(() => P.music.artist, (v) => (P.music.artist = v)))));
-    const showCustom = () => (custom.hidden = P.music.track !== "custom");
+    const artistIn = text(() => P.music.artist, (v) => (P.music.artist = v));
+    custom.append(group("Your song", song));
+
+    // spotify link
+    const spNote = el("small", "", "Paste a track link. Visitors not logged in to Spotify hear a 30-second preview.");
+    let lastId = spotifyId(P.music.spotify);
+    const spIn = text(() => P.music.spotify, (v) => {
+      P.music.spotify = v.trim();
+      const id = spotifyId(v);
+      if (!id) { spNote.textContent = v.trim() ? "That doesn't look like a Spotify track link." : ""; lastId = ""; return; }
+      if (id === lastId) return;
+      lastId = id;
+      spNote.textContent = "looking up track…";
+      fetch(`/api/spotify?id=${id}`).then((r) => r.json()).then((d) => {
+        if (id !== lastId) return;
+        if (d.error) { spNote.textContent = d.error; return; }
+        P.music.title = titleIn.value = d.title; P.music.artist = artistIn.value = d.artist;
+        spNote.textContent = `Found ${d.title}${d.artist ? ` — ${d.artist}` : ""}.`;
+        changed();
+      }).catch(() => (spNote.textContent = "Could not reach Spotify."));
+    }, "https://open.spotify.com/track/…");
+    const spotify = row("Spotify track link", spIn);
+    spotify.append(spNote);
+
+    // lyrics
+    const lyNote = el("small", "", "Timed lines look like [00:12.50] words. Plain lines are spread evenly over the song.");
+    const lyArea = area(() => P.music.lyrics, (v) => (P.music.lyrics = v), "[00:12.50] first line\n[00:16.10] second line", 7);
+    const setLyrics = (v, msg) => { P.music.lyrics = lyArea.value = v; lyNote.textContent = msg; changed(); };
+    const find = el("button", "btn", "Find online"); find.type = "button";
+    find.addEventListener("click", async () => {
+      const title = (P.music.title || "").trim();
+      if (!title) { lyNote.textContent = "Fill in the song title first."; return; }
+      lyNote.textContent = "searching…";
+      try {
+        const q = new URLSearchParams({ track_name: title });
+        if (P.music.artist) q.set("artist_name", P.music.artist.split(",")[0].trim());
+        const list = await (await fetch(`https://lrclib.net/api/search?${q}`)).json();
+        const dur = (songTime() || {}).d || 0;
+        const near = (x) => (dur ? Math.abs((x.duration || 0) - dur) : 0);
+        const timed = (Array.isArray(list) ? list : []).filter((x) => x.syncedLyrics).sort((a, b) => near(a) - near(b))[0];
+        const any = timed || (Array.isArray(list) ? list : []).find((x) => x.plainLyrics);
+        if (!any) { lyNote.textContent = "Nothing found. Paste the lyrics and use Tap to sync."; return; }
+        setLyrics(timed ? timed.syncedLyrics : any.plainLyrics,
+          `${timed ? "Timed" : "Untimed"} lyrics found for ${any.trackName} — ${any.artistName}.`);
+      } catch { lyNote.textContent = "Could not reach the lyrics service."; }
+    });
+    const lrc = upload("Upload .lrc", ".lrc,.txt,text/plain", async (f, note) => {
+      if (f.size > 200_000) { note.textContent = "That file is too large to be lyrics."; return; }
+      note.textContent = "";
+      setLyrics(await f.text(), `Loaded ${f.name}.`);
+    });
+    // Tap to sync: play the song from the start and press once as each line begins.
+    const tap = el("button", "btn", "Tap to sync"); tap.type = "button";
+    let tapping = null;
+    const stamp = (t) => `${String(Math.floor(t / 60)).padStart(2, "0")}:${(t % 60).toFixed(2).padStart(5, "0")}`;
+    tap.addEventListener("click", () => {
+      if (!tapping) {
+        const todo = parseLyrics(P.music.lyrics).lines.map((l) => l.text).filter(Boolean);
+        if (!todo.length) { lyNote.textContent = "Paste the lyrics first, one line per row."; return; }
+        if (!songTime()) { lyNote.textContent = "Enter the page and pick your upload or a Spotify link first."; return; }
+        tapping = { todo, done: [] };
+        restartSong();
+        tap.textContent = "Tap: line 1"; tap.classList.add("primary");
+        lyNote.textContent = `Song restarted. Tap when this line starts: “${todo[0]}”`;
+        return;
+      }
+      const { todo, done } = tapping;
+      done.push(`[${stamp(Math.max(0, songTime().t))}] ${todo[done.length]}`);
+      if (done.length < todo.length) {
+        tap.textContent = `Tap: line ${done.length + 1}/${todo.length}`;
+        lyNote.textContent = `Next: “${todo[done.length]}”`;
+        return;
+      }
+      tapping = null; tap.textContent = "Tap to sync"; tap.classList.remove("primary");
+      setLyrics(done.join("\n"), "Synced. Press Save to make it live.");
+    });
+    const lyTools = el("div", "upload"); lyTools.append(find, lrc.box, tap);
+    const lyricsSec = section("Lyrics",
+      pair(row("Title", titleIn), row("Artist", artistIn)),
+      row("Lyrics", lyArea), lyNote, lyTools,
+      sliders("music", [["lyricOffset", "Timing nudge", -5, 5, 0.1, "s"]]),
+      toggle("Show lyrics beside the card", () => P.show.lyrics, (v) => (P.show.lyrics = v)),
+    );
+    const showCustom = () => {
+      custom.hidden = P.music.track !== "custom";
+      spotify.hidden = P.music.track !== "spotify";
+      lyricsSec.hidden = custom.hidden && spotify.hidden;
+    };
     const music = [
-      section("Track", choices([...Object.entries(TRACKS).map(([k, t]) => [k, t.title]), ["custom", "Your upload"], ["off", "No music"]],
+      section("Track", choices([...Object.entries(TRACKS).map(([k, t]) => [k, t.title]), ["custom", "Your upload"], ["spotify", "Spotify link"], ["off", "No music"]],
         () => P.music.track, (v) => { P.music.track = v; showCustom(); })),
-      custom,
+      custom, spotify, lyricsSec,
     ];
     showCustom();
 

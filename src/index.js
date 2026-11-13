@@ -61,9 +61,31 @@ export default {
       return json({ error: "Method not allowed." }, 405);
     }
 
+    if (pathname === "/api/spotify") return spotifyInfo(new URL(request.url).searchParams.get("id") || "");
+
     return env.ASSETS.fetch(request);
   },
 };
+
+// Looks up a track's title, artist and length from Spotify's public embed pages (no API key needed).
+async function spotifyInfo(id) {
+  if (!/^[A-Za-z0-9]{22}$/.test(id)) return json({ error: "That is not a Spotify track link." }, 400);
+  const out = { id, title: "", artist: "", duration: 0, cover: "" };
+  try {
+    const r = await fetch(`https://open.spotify.com/oembed?url=https://open.spotify.com/track/${id}`);
+    if (r.ok) { const d = await r.json(); out.title = d.title || ""; out.cover = d.thumbnail_url || ""; }
+  } catch {}
+  try {
+    const r = await fetch(`https://open.spotify.com/embed/track/${id}`, { headers: { "user-agent": "Mozilla/5.0" } });
+    const html = r.ok ? await r.text() : "";
+    const artists = /"artists":\[(.*?)\]/.exec(html);
+    if (artists) out.artist = [...artists[1].matchAll(/"name":"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`)).join(", ");
+    const dur = /"duration":(\d+)/.exec(html);
+    if (dur) out.duration = Number(dur[1]) / 1000;
+  } catch {}
+  if (!out.title) return json({ error: "Could not find that track on Spotify." }, 404);
+  return json(out);
+}
 
 // Streams the uploaded song, honouring Range requests (Safari will not play audio without them).
 async function serveTrack(request, env) {
