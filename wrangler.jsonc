@@ -9,9 +9,13 @@
   },
   // Stores the view count and the settings saved from the settings panel.
   // No id needed: wrangler creates the namespace on first deploy.
-  "kv_namespaces": [{ "binding": "KV" }]
+  "kv_namespaces": [{ "binding": "KV" }],
 
-  // The settings password is a secret, not config:
+  // The admin account: this username, with the ADMIN_PASSWORD secret as its password.
+  // The admin's page is the one shown at "/".
+  "vars": { "ADMIN_USER": "afkp" }
+
+  // The admin password is a secret, not config:
   //   npx wrangler secret put ADMIN_PASSWORD
   // For local dev it is read from .dev.vars
 }

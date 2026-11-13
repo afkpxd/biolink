@@ -12,11 +12,13 @@
     username: "", displayName: "", uid: "", avatar: "", tagline: "", bio: [], location: "", timezone: "",
     accent: ["#ff1a3c", "#ff6a00", "#ffffff"], background: "veins",
     fx: { scan: true, grain: true, embers: true, tilt: true },
-    tune: { speed: 1, bright: 1, zoom: 1, react: 1, mouse: 1, vignette: 0.7, blur: 0 },
+    tune: {}, // older saves kept one tuning for every background; still honoured as a fallback
+    bgs: {}, // each background's own slider values, e.g. { veins: { speed: 1.4, thick: 2 } }
+    bgImage: { on: false, src: "", dim: 0.6, blur: 0, cover: 2 },
     amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1 },
     show: { uid: true, clock: true, avatar: true, handle: true, bio: true, badges: true, socials: true, links: true, player: true, views: true, presence: true, boot: true, lyrics: true },
     badges: [], socials: [], links: [], discordId: "",
-    music: { track: "phonk", title: "", artist: "", src: "", spotify: "", lyrics: "", lyricOffset: 0 },
+    music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
   };
   // One level deep: nested objects (show, fx, music) merge, arrays and scalars replace.
@@ -30,11 +32,40 @@
     }
     return out;
   }
-  const BASE = merge(DEFAULTS, window.PROFILE);
+  // Every user has a page at /<username>; "/" is the admin's page, which config.js describes.
+  // Other users start from the same look with a blank profile.
+  const PAGE = (location.pathname.split("/")[1] || "").toLowerCase();
+  const OWNER = String(window.PROFILE.username || "").toLowerCase();
+  const Q = PAGE ? `?u=${encodeURIComponent(PAGE)}` : "";
+  let pageName = PAGE || OWNER;
+  const BASE = merge(DEFAULTS, PAGE && PAGE !== OWNER
+    ? { ...window.PROFILE, username: PAGE, displayName: PAGE, avatar: "", uid: "", tagline: "", bio: [], location: "",
+      badges: [], socials: [], links: [], discordId: "", music: { track: "phonk" } }
+    : window.PROFILE);
   let P = clone(BASE);
+  let me = { user: null }; // who is logged in, filled from /api/me
   let accent = P.accent;
   let level = 0; // smoothed bass hit level 0..1, shared by shader + CSS
   let viewCount = null;
+  const TUNE = { speed: 1, bright: 1, zoom: 1, react: 1, mouse: 1, vignette: 0.7, blur: 0 };
+  const bgOwn = () => (P.bgs || {})[P.background] || {};
+  // A shared tuning value (speed, zoom, …) for the background in use.
+  function tv(k, max = 5) {
+    let v = Number(bgOwn()[k]);
+    if (!Number.isFinite(v)) v = Number((P.tune || {})[k]);
+    if (!Number.isFinite(v)) v = TUNE[k];
+    return Math.min(max, Math.max(0, v));
+  }
+  // The background's own option number i (each has up to four), clamped to its range.
+  function sv(i) {
+    const o = ((SCENES[P.background] || SCENES.veins).opts || [])[i];
+    if (!o) return 1;
+    const v = Number(bgOwn()[o[0]]);
+    return Number.isFinite(v) ? Math.min(o[3], Math.max(o[2], v)) : o[4];
+  }
+  // Only our own uploads or a plain https address may be used as the picture behind the effect.
+  const imageSrc = () => { const u = String((P.bgImage || {}).src || ""); return /^(\/api\/image\?v=[a-z0-9]+|https:\/\/[^"'()\s\\]+)$/.test(u) ? u : ""; };
+  const imageOn = () => !!((P.bgImage || {}).on && imageSrc());
   // A saved slider value, kept inside sane bounds whatever the stored settings say.
   const amount = (key, k, max = 5) => {
     const v = Number((P[key] || {})[k]);
@@ -87,6 +118,7 @@
     av.className = "avatar"; av.textContent = ""; av.style.backgroundImage = "";
     if (P.avatar) av.style.backgroundImage = `url("${String(P.avatar).replace(/["\\\n\r]/g, "")}")`;
     else { av.classList.add("gen"); av.textContent = display[0].toUpperCase(); }
+    drawMe();
 
     const handle = [P.username && `@${P.username}`, P.tagline].filter(Boolean).join("  //  ");
     $("handle").textContent = handle;
@@ -130,7 +162,6 @@
     if (bioKey !== lines.join("\n")) { bioKey = lines.join("\n"); startTyping(lines); }
 
     $("player").hidden = !sh.player;
-    $("player").classList.toggle("sp", P.music.track === "spotify");
     renderLyrics();
     const m = P.music, t = TRACKS[m.track];
     $("track-title").textContent = t ? t.title : m.track === "off" ? "no music" : m.title || "custom track";
@@ -187,11 +218,11 @@
   // ── view counter ──────────────────────────────────────────
   (async () => {
     try {
-      const seen = sessionStorage.getItem("seen");
-      const r = await fetch("/api/views", { method: seen ? "GET" : "POST" });
+      const seen = sessionStorage.getItem(`seen:${PAGE}`);
+      const r = await fetch(`/api/views${Q}`, { method: seen ? "GET" : "POST" });
       const { views } = await r.json();
       if (typeof views !== "number") return;
-      sessionStorage.setItem("seen", "1");
+      sessionStorage.setItem(`seen:${PAGE}`, "1");
       viewCount = views;
       $("views").hidden = !P.show.views;
       $("top").hidden = false;
@@ -237,158 +268,150 @@
   // ── WebGL backgrounds ─────────────────────────────────────
   const mouse = { x: 0.5, y: 0.5, sx: 0.5, sy: 0.5 };
   const SCENES = {
-    veins: { label: "Veins", src: `vec3 scene(vec2 uv){
+    veins: { label: "Veins", opts: [["glow","Vein glow",0,3,1],["thick","Vein thickness",0.3,3,1],["haze","Background haze",0,3,1]], src: `vec3 scene(vec2 uv){
 vec2 p=uv*1.7+(m-.5)*.4;float tt=t*.07;
 vec2 q=vec2(fbm(p+tt),fbm(p+vec2(5.2,1.3)-tt));
 vec2 w=vec2(fbm(p+3.*q+vec2(1.7,9.2)+tt*1.3),fbm(p+3.*q+vec2(8.3,2.8)-tt));
 float f=fbm(p+3.5*w);
-vec3 col=vec3(.006)+c1*smoothstep(.4,1.05,f)*.28+vec3(.05)*smoothstep(.3,.9,length(w))*.6;
+vec3 col=vec3(.006)+(c1*smoothstep(.4,1.05,f)*.28+vec3(.05)*smoothstep(.3,.9,length(w))*.6)*K.z;
 float v=1.-abs(2.*fbm(p*1.25+2.6*w+vec2(0.,tt*2.))-1.);
-col+=mix(c1,c2,pow(v,30.))*pow(v,14.)*(.55+2.2*a)+c3*pow(v,60.)*(.25+1.4*a);
+col+=(mix(c1,c2,pow(v,30./K.y))*pow(v,14./K.y)*(.55+2.2*a)+c3*pow(v,60./K.y)*(.25+1.4*a))*K.x;
 return col+c1*a*.1;}` },
-    nebula: { label: "Nebula", src: `vec3 scene(vec2 uv){
+    nebula: { label: "Nebula", opts: [["dense","Cloud density",0.2,2.5,1],["stars","Stars",0,4,1],["swirl","Swirl",0,2,1]], src: `vec3 scene(vec2 uv){
 vec2 p=uv*1.5+(m-.5)*.35;float tt=t*.05;
 vec2 q=vec2(fbm(p+tt),fbm(p+vec2(5.2,1.3)-tt));
-vec2 w=vec2(fbm(p+3.*q+vec2(1.7,9.2)+tt*1.4),fbm(p+3.*q+vec2(8.3,2.8)-tt*1.1));
+vec2 w=vec2(fbm(p+3.*K.z*q+vec2(1.7,9.2)+tt*1.4),fbm(p+3.*K.z*q+vec2(8.3,2.8)-tt*1.1));
 float f=fbm(p+3.5*w);
 vec3 col=vec3(.012,.012,.03);
-col=mix(col,c1,smoothstep(.25,.95,f)*.7);
-col=mix(col,c2,smoothstep(.45,1.1,length(w))*.45);
+col=mix(col,c1,min(1.,smoothstep(.25,.95,f)*.7*K.x));
+col=mix(col,c2,min(1.,smoothstep(.45,1.1,length(w))*.45*K.x));
 col=mix(col,c3,smoothstep(.3,.8,q.x*f*1.8)*.18);
 col*=.35+.5*f+.7*a;
 float s=hash(floor(gl_FragCoord.xy/2.));
-return col+step(.9982,s)*(.45+.55*sin(t*1.7+s*90.))*.7;}` },
-    warp: { label: "Warp speed", src: `vec3 scene(vec2 uv){
-vec3 col=vec3(0.);vec2 u=uv-(m-.5)*.25;
-float ang=atan(u.y,u.x),rad=length(u);
-for(int i=0;i<3;i++){float fi=float(i);
-float n=90.+fi*40.;float id=floor(ang/6.2832*n);
-float h=hash(vec2(id,fi*7.3));
-float sp=.25+h*.9;float z=fract(h*13.+t*sp*(.5+a*.8));
-float head=z*z*1.3;float len=.02+z*.22;
-float d=rad-head;
-float streak=smoothstep(-len,0.,d)*smoothstep(.012,0.,d);
-float thin=smoothstep(.5,.1,abs(fract(ang/6.2832*n)-.5));
-col+=mix(c1,c3,h*h)*streak*thin*z*step(.45,h)*1.6;}
-return col+c1*(.05+.25*a)*exp(-rad*rad*14.);}` },
-    grid: { label: "Synth grid", src: `vec3 scene(vec2 uv){
-vec3 col=vec3(0.);float hz=-.04+(m.y-.5)*.06;
-if(uv.y<hz){float d=1./(hz-uv.y);
-vec2 g=vec2(uv.x*d+(m.x-.5)*2.,d+t*1.6);
-vec2 f=abs(fract(g*.5)-.5);
-float w=.012*d+.012;
-float line=1.-smoothstep(0.,w,min(f.x,f.y));
-col+=c1*line*smoothstep(26.,1.5,d)*(.8+1.8*a);
-col+=c1*.22*exp(-(hz-uv.y)*9.);}
-else{vec2 s=uv-vec2(0.,hz+.3);float rr=length(s);
-float bands=step(0.,sin(s.y*70.-t*1.5)+s.y*9.+.9);
-col+=mix(c1,c2,clamp(s.y*2.2+.5,0.,1.))*smoothstep(.262,.255,rr)*bands*(.85+.5*a);
-col+=c1*.3*exp(-rr*4.5)+c1*.25*exp(-(uv.y-hz)*14.);
-float st=hash(floor(gl_FragCoord.xy/2.));
-col+=step(.998,st)*(.4+.6*sin(t*2.+st*80.))*.8*smoothstep(.27,.4,rr);}
+return col+step(.9982,s)*(.45+.55*sin(t*1.7+s*90.))*.7*K.y;}` },
+    smoke: { label: "Smoke", opts: [["thick","Thickness",0.5,1.8,1],["strands","Glowing strands",0,3,1],["rise","Rise speed",0,4,1]], src: `vec3 scene(vec2 uv){
+vec2 p=uv*1.3+(m-.5)*.3;float tt=t*.06;
+vec2 q=vec2(fbm(p*1.2+vec2(0.,-tt*2.*K.z)),fbm(p*1.2+vec2(4.1,2.7)+tt));
+vec2 w=vec2(fbm(p+2.5*q+vec2(1.7,9.2)-vec2(0.,tt*3.*K.z)),fbm(p+2.5*q+vec2(8.3,2.8)+tt));
+float d=fbm(p*1.5+3.*w-vec2(0.,tt*4.*K.z));
+float wisp=smoothstep(.32,.95,d*K.x);
+float thin=pow(1.-abs(2.*fbm(p*2.+2.*w+vec2(tt,-tt*5.*K.z))-1.),7.);
+vec3 col=vec3(.006)+vec3(.2,.2,.22)*wisp*wisp*(.4+d);
+col+=c1*wisp*(.16+.9*length(q-.5));
+col+=mix(c1,c2,d)*thin*(.15+wisp)*(.55+1.4*a)*K.y+c3*pow(wisp,5.)*.3;
 return col;}` },
-    rain: { label: "Digital rain", src: `vec3 scene(vec2 uv){
-vec2 p=uv+vec2(r.x/r.y,1.)*.5;float cols=46.;
-float cx=floor(p.x*cols);float h=hash(vec2(cx,3.));
-float sp=.18+h*.55;
-float ph=fract(p.y*.75+t*sp*(1.+a*.5)+h*17.);
-float rows=cols*.62;vec2 cell=vec2(cx,floor(p.y*rows));
-float fl=floor(t*(2.+6.*hash(cell)));
-vec2 f=fract(vec2(p.x*cols,p.y*rows));
-float glyph=step(.42,hash(cell*1.7+floor(f*vec2(4.,5.))*3.1+fl))*step(.12,f.x)*step(f.x,.88)*step(.1,f.y);
-float trail=pow(1.-ph,5.);
-vec3 col=c1*trail*glyph*(.75+a)+c3*smoothstep(.05,0.,ph)*glyph;
-return col*step(.25,hash(vec2(cx,9.)))+c1*.03;}` },
-    aurora: { label: "Aurora", src: `vec3 scene(vec2 uv){
-vec3 col=vec3(.006,.006,.012);
-for(int i=0;i<6;i++){float fi=float(i);
-float y=uv.y+.16*sin(uv.x*(1.4+fi*.35)+t*(.25+fi*.06)+fi*1.9)+.12*fbm(vec2(uv.x*1.6+fi*3.,t*.12+fi))-.2+fi*.07+(m.y-.5)*.1;
-float glow=(.004+.012*a)/(abs(y)+.006);
-float curtain=smoothstep(.45,0.,y)*step(0.,y)*.18*(.6+.4*sin(uv.x*40.+fi*5.+t));
-col+=mix(c1,c2,fi/5.)*(glow+curtain);}
-float st=hash(floor(gl_FragCoord.xy/2.));
-return col+step(.9985,st)*(.35+.45*sin(t*1.5+st*70.))*smoothstep(-.1,.3,uv.y);}` },
-    liquid: { label: "Liquid", src: `vec3 scene(vec2 uv){
-vec2 p=uv*3.+(m-.5);float tt=t*.4;
-for(int i=1;i<5;i++){float fi=float(i);
-p.x+=.6/fi*sin(fi*p.y+tt+.3*fi)+.5;
-p.y+=.6/fi*cos(fi*p.x+tt*1.1+.7*fi)-.3;}
-float k=.5+.5*sin(p.x+p.y);
-vec3 col=mix(c1,c2,k)*(.1+.5*pow(k,3.))*(.6+a);
-return col+c3*pow(abs(sin((p.x-p.y)*1.5)),40.)*.22*(.4+a);}` },
-    tunnel: { label: "Tunnel", src: `vec3 scene(vec2 uv){
-vec2 u=uv-(m-.5)*.3;float rad=length(u)+1e-4,ang=atan(u.y,u.x);
-float z=.35/rad+t*(.6+a*.5);
-vec2 f=abs(fract(vec2(ang/6.2832*12.,z*2.))-.5);
-float line=1.-smoothstep(0.,.05,min(f.x,f.y));
-float fade=smoothstep(.02,.55,rad);
-vec3 col=c1*line*fade*(.5+1.5*a);
-col+=c2*pow(.5+.5*sin(z*2.-t*3.),20.)*fade*.35;
-col+=mix(c1,c2,.5)*.05*fade;
-return col+c3*exp(-rad*rad*90.)*(.25+.6*a);}` },
-    stars: { label: "Starfield", src: `vec3 scene(vec2 uv){
-vec3 col=vec3(.004,.004,.012)+c1*.06*fbm(uv*2.+t*.02)+c2*.04*fbm(uv*1.3-t*.015+7.);
-for(int i=0;i<4;i++){float fi=float(i);float sc=7.+fi*8.;
-vec2 p=uv*sc+vec2(t*(.12+fi*.07),fi*11.)+(m-.5)*(1.+fi);
-vec2 id=floor(p),f=fract(p)-.5;
-float h=hash(id+fi*17.);
-vec2 o=vec2(hash(id+3.1),hash(id+7.7))-.5;
-float d=length(f-o*.6);
-float tw=.55+.45*sin(t*(1.+h*3.)+h*50.);
-col+=mix(c3,mix(c1,c2,h),.45)*step(.55,h)*tw*(.0025+.004*a)/(d*d+.0025)*smoothstep(.45,.15,d)*(.9-fi*.15);}
-return col;}` },
-    hive: { label: "Hive", src: `vec4 hx(vec2 p){vec2 s=vec2(1.,1.732);
-vec2 g1=mod(p,s)-s*.5,g2=mod(p-s*.5,s)-s*.5;
-vec2 g=dot(g1,g1)<dot(g2,g2)?g1:g2;return vec4(g,p-g);}
+    magma: { label: "Magma", opts: [["width","Crack width",0.3,3,1],["plates","Plate size",0.5,2.5,1],["heat","Heat",0,2.5,1]], src: `vec3 voro(vec2 p,float tt){vec2 g=floor(p),f=fract(p);float d1=8.,d2=8.,id=0.;
+for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 o=vec2(float(i),float(j));
+vec2 h=vec2(hash(g+o),hash(g+o+17.3));vec2 c=.5+.4*sin(tt+6.2832*h);
+float d=length(o+c-f);if(d<d1){d2=d1;d1=d;id=h.x;}else if(d<d2)d2=d;}
+return vec3(d1,d2,id);}
 vec3 scene(vec2 uv){
-vec2 p=uv*7.+(m-.5);vec4 h=hx(p);vec2 g=abs(h.xy);
-float d=max(dot(g,vec2(.5,.866)),g.x);
-vec2 cid=floor(vec2(h.z*2.,h.w/.866)+.5);
-float id=hash(cid);
-float pulse=pow(.5+.5*sin(t*(.6+id*1.5)+id*40.+length(h.zw)*.7-t),6.);
-float edge=smoothstep(.43,.5,d);
-vec3 col=c1*edge*(.14+.6*a)+mix(c1,c2,id)*pulse*smoothstep(.47,.1,d)*(.2+.5*a);
-return col+c3*edge*pulse*.25+vec3(.004);}` },
-    waves: { label: "Waves", src: `vec3 scene(vec2 uv){
-vec3 col=vec3(.004);
-for(int i=0;i<14;i++){float fi=float(i);
-float y0=-.5+fi*.077+(m.y-.5)*.02*fi;
-float amp=.03+.06*noise(vec2(fi*1.7,t*.2))+.05*a;
-float y=y0+amp*sin(uv.x*(3.+fi*.4)+t*(.5+fi*.05)+fi+(m.x-.5)*2.)*(.4+noise(vec2(uv.x*2.+fi*3.,t*.15)));
-float d=abs(uv.y-y);
-col+=mix(c1,c2,fi/13.)*(.0016+.002*a)/(d+.002)*.6;
-col+=mix(c1,c2,fi/13.)*.012*smoothstep(.08,0.,uv.y-y)*step(y,uv.y);}
+vec2 p=uv*2.4/K.y+(m-.5)*.3;float tt=t*.04;
+vec2 w=vec2(fbm(p+vec2(tt,0.)),fbm(p+vec2(5.2,1.3)-tt));
+vec2 pp=p+1.5*w;vec3 v=voro(pp,tt*5.);
+float crack=v.y-v.x;float heat=fbm(pp*.8-tt*3.)*K.z;
+float glow=smoothstep((.2+.14*heat)*K.x,0.,crack);
+float core=smoothstep(.05*K.x,0.,crack);
+vec3 crust=vec3(.022,.018,.018)*(.5+1.2*fbm(pp*5.))*smoothstep(0.,.3,crack);
+vec3 col=crust+c1*glow*glow*(.3+1.1*heat+a)+c2*core*(.5+1.2*heat)+c3*core*core*heat*.9;
+return col+c1*.07*smoothstep(.35,.95,heat);}` },
+    storm: { label: "Storm", opts: [["rate","Strike rate",0.2,3,1],["clouds","Cloud glow",0,2.5,1],["bolts","Bolt brightness",0,3,1]], src: `float bolt(vec2 p,float sd){
+float x=p.x+(fbm(vec2(p.y*1.4+sd*7.,sd))-.5)*1.2+(fbm(vec2(p.y*7.+sd*3.,sd*2.))-.5)*.16;
+return .0035/(abs(x)+.0035);}
+vec3 scene(vec2 uv){
+vec2 p=uv+(m-.5)*.15;float tt=t*.05;
+vec2 q=vec2(fbm(p*1.4+tt),fbm(p*1.4+vec2(5.2,1.3)-tt));
+float cl=fbm(p*1.6+2.5*q+vec2(tt*2.,0.));
+float edge=pow(1.-abs(2.*fbm(p*2.2+2.*q-tt)-1.),5.);
+vec3 col=vec3(.006)+(mix(vec3(.07,.07,.1),c1*.55,cl)*smoothstep(.25,.95,cl)+mix(c1,c2,cl)*edge*(.14+.5*a))*K.y;
+for(int i=0;i<3;i++){float fi=float(i);
+float ph=t*(.3+fi*.11)*K.x+fi*3.7;float k=floor(ph),fr=fract(ph);
+float sd=hash(vec2(k,fi*9.1));
+float on=step(.4,sd)*exp(-fr*4.5);
+float b=bolt(vec2(p.x-(sd-.5)*1.7,p.y),sd*10.+fi);
+col+=(mix(c1,c3,.65)*b+c1*b*b*.4)*K.z*(on+.07+a*.5*step(.5,sd));
+col+=mix(c1,c2,.3)*on*.22*cl;}
 return col;}` },
-    inferno: { label: "Inferno", src: `vec3 scene(vec2 uv){
-vec2 p=vec2(uv.x*2.2+(m.x-.5)*.3,uv.y*1.6-t*.7);
-float n=fbm(p+fbm(p*1.7+t*.2));
-float h=uv.y+.5;
-float f=smoothstep(0.,1.,n*1.5-h*(1.25-.5*a));
-vec3 col=c1*f*1.1+c2*pow(f,2.5)*1.2+c3*pow(f,6.)*.8;
-float sp=hash(floor(vec2(uv.x*60.,(uv.y-t*.35)*60.)));
-col+=c2*step(.996,sp)*smoothstep(.6,-.2,uv.y)*.9;
-return col*.8+vec3(.004);}` },
-    blobs: { label: "Lava lamp", src: `vec3 scene(vec2 uv){
-float f=0.;
-for(int i=0;i<7;i++){float fi=float(i);
-vec2 c=vec2(sin(t*(.2+fi*.05)+fi*2.4)*.75,cos(t*(.17+fi*.04)+fi*1.3)*.42)+(m-.5)*.15;
-float rr=.09+.03*sin(fi*3.)+.03*a;
-f+=rr*rr/dot(uv-c,uv-c);}
-f=min(f,3.);
-float e=smoothstep(.9,1.1,f);
-vec3 col=mix(c1,c2,clamp(uv.y+.5,0.,1.))*e*.45;
-col+=c3*smoothstep(.12,0.,abs(f-1.))*.45*(.5+a);
-return col+c1*.05*f+vec3(.004);}` },
-    void: { label: "Void (off)", src: `vec3 scene(vec2 uv){
+    silk: { label: "Silk", opts: [["ribbons","Ribbon count",0.3,3,1],["sheen","Sheen",0,3,1],["wave","Waviness",0,2.5,1]], src: `vec3 scene(vec2 uv){
+vec2 p=uv*1.4+(m-.5)*.3;float tt=t*.08;
+vec2 w=vec2(fbm(p*.9+tt),fbm(p*.9+vec2(3.1,7.7)-tt));
+float f=p.y*1.2+2.4*K.z*w.x+.6*sin(p.x*1.3+tt*2.+w.y*3.);
+float bands=sin(f*13.*K.x+w.y*6.);
+float sheen=pow(.5+.5*bands,10.);
+float fold=.5+.5*sin(f*3.-tt*3.);
+vec3 col=vec3(.006)+c1*(.03+.2*fold*fold)*(.5+.5*bands);
+col+=(mix(c1,c2,fold)*sheen*(.3+.9*a)+c3*pow(sheen,5.)*.4)*K.y;
+return col*(.45+.8*fbm(p*2.+w*2.));}` },
+    ink: { label: "Ink", opts: [["lines","Line count",0.3,3,1],["weight","Line weight",0.3,3,1],["fill","Colour fill",0,4,1]], src: `vec3 scene(vec2 uv){
+vec2 p=uv*1.6+(m-.5)*.3;float tt=t*.05;
+for(int i=1;i<4;i++){float fi=float(i);
+p+=.35/fi*vec2(sin(p.y*1.7*fi+tt*3.+fi),cos(p.x*1.5*fi-tt*2.+fi*2.));}
+vec2 q=vec2(fbm(p+tt),fbm(p+vec2(5.2,1.3)-tt));
+float d=fbm(p*1.2+2.2*q);
+float iso=abs(fract(d*7.*K.x-tt)-.5);
+float line=pow(smoothstep(.1*K.y,0.,iso),2.);
+float hot=smoothstep(.4,.8,d);
+vec3 col=vec3(.006)+c1*hot*hot*.26*K.z+c2*(1.-hot)*d*.05;
+col+=mix(c1,c2,q.x)*line*(.32+1.1*hot+a)+c3*line*pow(hot,2.)*.8;
+return col;}` },
+    web: { label: "Neurons", opts: [["cells","Cell size",0.5,2.5,1],["lines","Line glow",0,3,1],["nodes","Node glow",0,3,1]], src: `vec3 voro(vec2 p,float tt){vec2 g=floor(p),f=fract(p);float d1=8.,d2=8.,id=0.;
+for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 o=vec2(float(i),float(j));
+vec2 h=vec2(hash(g+o),hash(g+o+17.3));vec2 c=.5+.4*sin(tt+6.2832*h);
+float d=length(o+c-f);if(d<d1){d2=d1;d1=d;id=h.x;}else if(d<d2)d2=d;}
+return vec3(d1,d2,id);}
+vec3 scene(vec2 uv){
+vec2 p=uv*3.2/K.x+(m-.5)*.4;float tt=t*.05;
+p+=.6*vec2(fbm(p*.6+tt),fbm(p*.6+vec2(5.2,1.3)-tt));
+vec3 v=voro(p,tt*8.);float e=v.y-v.x;
+float line=smoothstep(.09,0.,e),fine=smoothstep(.018,0.,e);
+float pulse=pow(.5+.5*sin(t*(.5+v.z)+v.z*40.),8.);
+float flow=pow(.5+.5*sin(v.x*18.-t*2.+v.z*20.),6.);
+vec3 col=vec3(.006)+(c1*line*(.1+.35*a)+mix(c1,c3,.55)*fine*(.35+.5*flow+a))*K.y;
+col+=mix(c1,c2,v.z)*smoothstep(.3,0.,v.x)*(.04+.5*pulse)*K.z;
+return col+c3*smoothstep(.06,0.,v.x)*(.25+pulse)*K.z;}` },
+    caustics: { label: "Deep water", opts: [["size","Ripple size",0.5,2.5,1],["sharp","Sharpness",0.4,2,1],["tint","Water tint",0,5,1]], src: `vec3 scene(vec2 uv){
+vec2 p=mod(uv*3.6/K.x+(m-.5)*.6,6.2832)-250.;vec2 i=p;float c=1.,tt=t*.3;
+for(int n=0;n<5;n++){float tn=tt*(1.-3.5/float(n+1));
+i=p+vec2(cos(tn-i.x)+sin(tn+i.y),sin(tn-i.y)+cos(tn+i.x));
+c+=1./length(vec2(p.x/(sin(i.x+tn)/.005),p.y/(cos(i.y+tn)/.005)));}
+c=1.17-pow(c/5.,1.4);float k=pow(abs(c),8.*K.y);
+float depth=.6+.4*fbm(uv*1.5+t*.03);
+vec3 col=vec3(.006)+c1*(.05*K.z+k*(.45+a))*depth+c2*k*k*.25+c3*pow(k,3.)*.45;
+return col;}` },
+    galaxy: { label: "Galaxy", opts: [["twist","Arm twist",0,3,1],["core","Core glow",0,3,1],["stars","Stars",0,4,1],["size","Size",0.5,2.5,1]], src: `vec3 scene(vec2 uv){
+vec2 u=(uv-(m-.5)*.2)/K.w;float rad=length(u),ang=atan(u.y,u.x),tt=t*.03;
+float sw=ang+rad*5.*K.x-tt*4.;
+vec2 sp=vec2(cos(sw),sin(sw))*rad*2.2;
+float dust=fbm(sp*2.+fbm(sp*3.+tt)*1.5);
+float arms=pow(.5+.5*cos(sw*2.),2.);
+float fall=exp(-rad*2.4);
+vec3 col=vec3(.005,.005,.012)+mix(c1,c2,dust)*arms*dust*fall*1.7*(.7+a);
+col+=(c3*exp(-rad*rad*160.)*(.5+.6*a)+mix(c1,c3,.3)*exp(-rad*9.)*.4)*K.y;
+col*=1.-.7*smoothstep(.5,.8,fbm(sp*4.-tt))*arms;
+float st=hash(floor(gl_FragCoord.xy/2.));
+return col+step(.997,st)*(.4+.6*sin(t*2.+st*80.))*.7*K.z;}` },
+    eclipse: { label: "Eclipse", opts: [["disc","Disc size",0.3,2.2,1],["corona","Corona length",0.3,3,1],["ring","Ring brightness",0,3,1]], src: `vec3 scene(vec2 uv){
+vec2 u=uv-(m-.5)*.15;float rad=length(u),tt=t*.05;
+float R=.2*K.x+.012*a;vec2 pc=u/max(rad,1e-4);
+float rays=fbm(pc*3.+vec2(tt,-tt)+fbm(pc*6.-tt)*.8);
+float fine=fbm(pc*14.+rad*2.-tt*2.);
+float o=max(rad-R,0.);
+float corona=exp(-o*(5.5-3.5*rays)/K.y)*(.3+.95*rays)*(.55+.45*fine);
+float ring=.005/(abs(rad-R)+.004);
+vec3 col=c1*corona*(.5+.8*a)+c2*corona*corona*.45+c3*ring*(.4+.6*rays)*K.z;
+col*=smoothstep(R-.004,R+.004,rad);
+float st=hash(floor(gl_FragCoord.xy/2.));
+return col+vec3(.004)+c1*.03*exp(-rad*2.)+step(.9985,st)*.5*smoothstep(R+.2,R+.6,rad);}` },
+    void: { label: "Void (off)", opts: [["glow","Glow",0,4,1],["size","Glow size",0.3,3,1],["fog","Fog",0,5,1]], src: `vec3 scene(vec2 uv){
 float d=length(uv-(m-.5)*vec2(r.x/r.y,1.));
-return vec3(.004)+c1*(.05+.12*a)*exp(-d*d*5.)+c2*.03*fbm(uv*2.+t*.05);}` },
+return vec3(.004)+c1*(.05+.12*a)*K.x*exp(-d*d*5./(K.y*K.y))+c2*.03*K.z*fbm(uv*2.+t*.05);}` },
   };
   const bg = (() => {
     const cv = $("bg");
     const gl = cv.getContext("webgl", { antialias: false, powerPreference: "high-performance" });
     if (!gl) { cv.style.background = "#050505"; return { set() {}, colors() {} }; }
     const head = `precision highp float;
-uniform vec2 r;uniform float t;uniform vec2 m;uniform float a;uniform vec3 c1,c2,c3;uniform float zm,br,vg;
+uniform vec2 r;uniform float t;uniform vec2 m;uniform float a;uniform vec3 c1,c2,c3;uniform float zm,br,vg,im;uniform vec4 K;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
 return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
@@ -397,7 +420,9 @@ float fbm(vec2 p){float v=0.,s=.5;for(int i=0;i<5;i++){v+=s*noise(p);p=p*2.02+ve
     const tail = `
 void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=max(scene(uv/zm),0.)*br;
 col=col*1.15/(1.+.25*col);col*=max(0.,1.-vg*dot(uv,uv));
-col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // soft highlights + dither against banding
+col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;
+// With an image behind, dark areas turn see-through and the light stays on top.
+float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(min(col,vec3(al)),al);}`; // soft highlights + dither against banding
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const vsh = sh(gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}");
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -431,7 +456,7 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
         gl.linkProgram(pr);
         if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.warn(name, gl.getProgramInfoLog(pr)); return; }
         const u = {};
-        ["r", "t", "m", "a", "c1", "c2", "c3", "zm", "br", "vg"].forEach((n) => (u[n] = gl.getUniformLocation(pr, n)));
+        ["r", "t", "m", "a", "c1", "c2", "c3", "zm", "br", "vg", "im", "K"].forEach((n) => (u[n] = gl.getUniformLocation(pr, n)));
         cache[name] = { pr, u };
       }
       cur = cache[name]; curName = name;
@@ -442,18 +467,20 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     let clock = 0, last = 0;
     function frame(now) {
       // Our own clock, so the speed slider slows or stops time without a jump.
-      clock += Math.min(100, now - last) / 1000 * amount("tune", "speed");
+      clock += Math.min(100, now - last) / 1000 * tv("speed");
       last = now;
       if (cur) {
-        const pull = amount("tune", "mouse");
+        const pull = tv("mouse");
         mouse.sx += (mouse.x - mouse.sx) * 0.05;
         mouse.sy += (mouse.y - mouse.sy) * 0.05;
         gl.uniform1f(cur.u.t, clock);
         gl.uniform2f(cur.u.m, 0.5 + (mouse.sx - 0.5) * pull, 0.5 + (0.5 - mouse.sy) * pull);
-        gl.uniform1f(cur.u.a, level * amount("tune", "react"));
-        gl.uniform1f(cur.u.zm, Math.max(0.2, amount("tune", "zoom")));
-        gl.uniform1f(cur.u.br, amount("tune", "bright"));
-        gl.uniform1f(cur.u.vg, amount("tune", "vignette"));
+        gl.uniform1f(cur.u.a, level * tv("react"));
+        gl.uniform1f(cur.u.zm, Math.max(0.2, tv("zoom")));
+        gl.uniform1f(cur.u.br, tv("bright"));
+        gl.uniform1f(cur.u.vg, tv("vignette"));
+        gl.uniform4f(cur.u.K, sv(0), sv(1), sv(2), sv(3));
+        gl.uniform1f(cur.u.im, imageOn() ? Math.max(0.2, Math.min(8, Number(P.bgImage.cover) || 2)) : 0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       if (!reduced) requestAnimationFrame(frame);
@@ -717,26 +744,79 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
   };
 
   let ctx, master, analyser, freq, playing = false, stopTrack = null, media = null, trackKey = null;
-  let sp = null; // state of the Spotify embed, when that is the track
   const vol = $("vol");
-  const spotifyId = (s) => (/(?:track[/:])([A-Za-z0-9]{22})/.exec(s || "") || /^([A-Za-z0-9]{22})$/.exec((s || "").trim()) || [])[1] || "";
-  const wantKey = () => `${P.music.track}|${P.music.src || ""}|${P.music.track === "spotify" ? spotifyId(P.music.spotify) : ""}`;
-  let spotifyApi; // loads Spotify's embed controller once, on first use
-  const loadSpotifyApi = () => spotifyApi || (spotifyApi = new Promise((resolve) => {
-    window.onSpotifyIframeApiReady = resolve;
-    const s = document.createElement("script");
-    s.src = "https://open.spotify.com/embed/iframe-api/v1"; s.async = true;
-    document.head.append(s);
+  let sc = null; // state of the hidden SoundCloud player, when that is the track
+  let scInfo = null; // settings hook: called with the track's details once it loads
+  const scUrl = (v) => {
+    try { const u = new URL(String(v || "").trim()); return u.protocol === "https:" && /(^|\.)soundcloud\.com$/.test(u.hostname) && u.pathname.length > 1 ? u.href : ""; }
+    catch { return ""; }
+  };
+  const wantKey = () => `${P.music.track}|${P.music.src || ""}|${P.music.track === "soundcloud" ? scUrl(P.music.soundcloud) : ""}`;
+  let scApi; // SoundCloud's widget script, loaded on first use
+  const loadSC = () => scApi || (scApi = new Promise((resolve, reject) => {
+    const el = document.createElement("script");
+    el.src = "https://w.soundcloud.com/player/api.js";
+    el.onload = () => resolve(window.SC); el.onerror = reject;
+    document.head.append(el);
   }));
   // Where the current song is, in seconds, for the lyrics. Null when the track has no timeline.
   function songTime() {
+    if (sc) return sc.w ? { t: sc.pos + (sc.paused ? 0 : (performance.now() - sc.at) / 1000), d: sc.dur } : null;
     if (P.music.track === "custom" && media) return { t: media.currentTime, d: media.duration || 0 };
-    if (sp && sp.at) return { t: sp.pos + (sp.paused ? 0 : (performance.now() - sp.at) / 1000), d: sp.dur };
     return null;
   }
   function restartSong() {
-    if (sp && sp.ctrl) { sp.want = true; sp.started = true; sp.ctrl.playFromStart(); }
+    if (sc && sc.w) { sc.pos = 0; sc.at = performance.now(); sc.w.seekTo(0); sc.w.play(); }
     else if (media) { media.currentTime = 0; setPlaying(true); }
+  }
+
+  // ── loudness ──────────────────────────────────────────────
+  const TARGET_LUFS = -14;
+  // Integrated loudness of a song (ITU-R BS.1770: K-weighting, 400 ms blocks, two-stage gating).
+  // Decoded at 48 kHz because the standard's filter coefficients are given for that rate.
+  async function measureLoudness(bytes) {
+    const buf = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes);
+    const hop = 4800, hops = Math.floor(buf.length / hop);
+    const energy = new Float64Array(Math.max(hops, 1));
+    let peak = 0;
+    for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) {
+      const x = buf.getChannelData(c);
+      let a1 = 0, a2 = 0, b1 = 0, b2 = 0; // filter state: shelf, then high-pass
+      for (let h = 0, i = 0; h < hops; h++) {
+        let sum = 0;
+        for (const end = i + hop; i < end; i++) {
+          const v = x[i], av = v < 0 ? -v : v;
+          if (av > peak) peak = av;
+          const y = 1.53512485958697 * v + a1;
+          a1 = -2.69169618940638 * v + 1.69065929318241 * y + a2;
+          a2 = 1.19839281085285 * v - 0.73248077421585 * y;
+          const z = y + b1;
+          b1 = -2 * y + 1.99004745483398 * z + b2;
+          b2 = y - 0.99007225036621 * z;
+          sum += z * z;
+        }
+        energy[h] += sum / hop;
+      }
+    }
+    if (buf.numberOfChannels === 1) for (let h = 0; h < hops; h++) energy[h] *= 2; // mono plays from both speakers
+    const blocks = [];
+    for (let h = 0; h + 4 <= hops; h++) blocks.push((energy[h] + energy[h + 1] + energy[h + 2] + energy[h + 3]) / 4);
+    const lufs = (e) => -0.691 + 10 * Math.log10(e);
+    const mean = (a) => a.reduce((n, v) => n + v, 0) / a.length;
+    const loud = blocks.filter((e) => e > 0 && lufs(e) > -70);
+    if (!loud.length) throw new Error("silent");
+    const gate = lufs(mean(loud)) - 10;
+    const kept = loud.filter((e) => lufs(e) > gate);
+    return { lufs: lufs(mean(kept.length ? kept : loud)), peakDb: 20 * Math.log10(peak || 1e-6) };
+  }
+  // The gain that brings a measured song to the target, held back if it would clip.
+  const gainFor = (m) => Math.round(Math.min(TARGET_LUFS - m.lufs, -1 - m.peakDb) * 10) / 10;
+  const trimDb = () => { const v = Number(P.music.gainDb); return Number.isFinite(v) ? Math.max(-30, Math.min(20, v)) : 0; };
+  let trackOut = null;
+  function applyGain() {
+    const lin = Math.pow(10, trimDb() / 20);
+    if (trackOut && P.music.track === "custom") trackOut.gain.value = lin;
+    if (sc && sc.w) sc.w.setVolume(+vol.value * 100 * Math.min(1, lin)); // SoundCloud can only be turned down
   }
 
   function initAudio() {
@@ -758,31 +838,37 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     if (m.track === "off") return;
     const out = ctx.createGain();
     out.connect(master);
-    if (m.track === "spotify") {
-      const id = spotifyId(m.spotify), host = $("sp-embed");
-      if (!id) return;
-      const s = sp = { pos: 0, dur: 0, at: 0, paused: true, ctrl: null, want: playing, started: false, dead: false };
-      const slot = el("div");
-      host.replaceChildren(slot); host.hidden = false;
-      loadSpotifyApi().then((api) => {
-        if (s.dead) return;
-        api.createController(slot, { uri: `spotify:track:${id}`, width: "100%", height: 80 }, (c) => {
-          if (s.dead) { c.destroy(); return; }
-          s.ctrl = c;
-          c.addListener("playback_update", (e) => {
-            const d = e.data || {};
-            s.pos = (d.position || 0) / 1000; s.dur = (d.duration || 0) / 1000; s.paused = !!d.isPaused; s.at = performance.now();
-            if (sp === s) { playing = !s.paused; document.body.classList.toggle("playing", playing); }
-          });
-          if (s.want) { s.started = true; c.play(); }
+    trackOut = out;
+    if (m.track === "custom") out.gain.value = Math.pow(10, trimDb() / 20);
+    if (m.track === "soundcloud") {
+      // SoundCloud streams the whole track, but only through its own player. Keep that player
+      // out of sight and drive it from ours.
+      const url = scUrl(m.soundcloud);
+      if (!url) return;
+      const st = sc = { pos: 0, dur: 0, at: 0, paused: true, w: null, want: playing, dead: false };
+      const fr = document.createElement("iframe");
+      fr.className = "sc-frame"; fr.allow = "autoplay"; fr.title = "SoundCloud player"; fr.tabIndex = -1;
+      fr.setAttribute("aria-hidden", "true");
+      fr.src = `https://w.soundcloud.com/player/?url=${encodeURIComponent(url)}&auto_play=false&show_artwork=false&visual=false`;
+      document.body.append(fr);
+      const mark = (on) => { st.paused = !on; st.at = performance.now(); if (sc === st) { playing = on; document.body.classList.toggle("playing", on); } };
+      loadSC().then((SC) => {
+        if (st.dead) return;
+        const w = SC.Widget(fr), E = SC.Widget.Events;
+        w.bind(E.READY, () => {
+          if (st.dead) return;
+          st.w = w;
+          applyGain();
+          w.getDuration((d) => (st.dur = d / 1000));
+          w.getCurrentSound((snd) => { if (snd && scInfo) scInfo(snd); });
+          if (st.want) w.play();
         });
-      });
-      stopTrack = () => {
-        s.dead = true;
-        if (s.ctrl) s.ctrl.destroy();
-        if (sp === s) sp = null;
-        host.hidden = true; host.replaceChildren(); out.disconnect();
-      };
+        w.bind(E.PLAY_PROGRESS, (e) => { st.pos = (e.currentPosition || 0) / 1000; st.at = performance.now(); st.paused = false; });
+        w.bind(E.PLAY, () => mark(true));
+        w.bind(E.PAUSE, () => mark(false));
+        w.bind(E.FINISH, () => { st.pos = 0; w.seekTo(0); w.play(); }); // loop, like the other tracks
+      }).catch(() => console.warn("SoundCloud player failed to load"));
+      stopTrack = () => { st.dead = true; fr.remove(); if (sc === st) sc = null; out.disconnect(); };
       return;
     }
     if (m.track === "custom") {
@@ -811,10 +897,10 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     playing = on;
     document.body.classList.toggle("playing", on);
     try {
-      if (sp) {
-        // Spotify plays inside its own frame; our audio graph stays idle.
-        sp.want = on;
-        if (sp.ctrl) { if (!on) sp.ctrl.pause(); else if (sp.started) sp.ctrl.resume(); else { sp.started = true; sp.ctrl.play(); } }
+      if (sc) {
+        // SoundCloud plays in its own frame; our audio graph stays idle.
+        sc.want = on;
+        if (sc.w) { if (on) sc.w.play(); else sc.w.pause(); }
         await ctx.suspend();
       } else if (on) { await ctx.resume(); if (media) await media.play(); }
       else { if (media) media.pause(); await ctx.suspend(); }
@@ -824,59 +910,103 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     }
   }
   // Called after settings change: swap tracks without interrupting playback state.
-  function syncMusic() { if (ctx && trackKey !== wantKey()) setPlaying(playing); }
+  function syncMusic() { if (ctx && trackKey !== wantKey()) setPlaying(playing); applyGain(); }
   $("play").addEventListener("click", () => setPlaying(!playing));
-  vol.addEventListener("input", () => { if (master) master.gain.setTargetAtTime(+vol.value, ctx.currentTime, 0.03); });
+  vol.addEventListener("input", () => { applyGain(); if (master) master.gain.setTargetAtTime(+vol.value, ctx.currentTime, 0.03); });
 
   // ── lyrics: timed lines that scroll beside the card ───────
-  const lyBox = $("lyrics"), lyTrack = $("ly-track");
-  let ly = { lines: [], synced: false }, lyKey = null, lyIdx = -2, lyEls = [];
-  // Accepts LRC ("[01:23.45] line") or plain text. Plain lines get spread evenly over the song.
+  const lyBox = $("lyrics");
+  let ly = { lines: [], synced: false }, lyKey = null, lyIdx = -2, lyLine = null, lyWords = [], lyShown = -1;
+  // Accepts LRC ("[01:23.45] line"), enhanced LRC with a time per word
+  // ("[01:23.45] <01:23.45>two <01:23.90>words"), or plain text, which is spread evenly over the song.
+  // Ad-libs and asides in brackets, like "(yeah)" or "(ooh, ooh)", are dropped.
   function parseLyrics(text) {
     const timed = [], plain = [];
+    const secs = (m, sec) => +m * 60 + parseFloat(String(sec).replace(":", "."));
     String(text || "").split("\n").forEach((raw) => {
       const stamps = [...raw.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)];
-      const body = raw.replace(/\[[^\]]*\]/g, "").trim();
-      if (stamps.length) stamps.forEach((m) => timed.push({ t: +m[1] * 60 + parseFloat(m[2].replace(":", ".")), text: body }));
-      else if (body) plain.push({ t: 0, text: body });
+      const rest = raw.replace(/\[[^\]]*\]/g, "");
+      const parts = rest.split(/<(\d+):(\d+(?:\.\d+)?)>/); // [lead, min, sec, text, min, sec, text, …]
+      const full = parts.filter((_, i) => i % 3 === 0).join("").replace(/\s+/g, " ").trim();
+      let words = null, body;
+      if (parts.length > 3) {
+        words = [];
+        let depth = 0; // brackets can open on one word and close on a later one
+        for (let i = 1; i + 2 < parts.length; i += 3) {
+          const piece = parts[i + 2], next = parts[i + 5];
+          let keep = "";
+          for (const ch of piece) {
+            if (ch === "(" || ch === "（") depth++;
+            else if (ch === ")" || ch === "）") depth = Math.max(0, depth - 1);
+            else if (!depth) keep += ch;
+          }
+          // glue: this piece is a syllable that joins straight onto the next one
+          if (keep.trim()) words.push({ t: secs(parts[i], parts[i + 1]), w: keep.trim(), glue: next !== undefined && !/\s$/.test(piece) && !/^\s/.test(next) });
+        }
+        body = words.map((w) => w.w + (w.glue ? "" : " ")).join("").trim();
+        if (!words.length) words = null;
+      } else {
+        body = full.replace(/\s*[(（][^)）]*[)）]/g, "").replace(/\s+([,.!?])/g, "$1").replace(/\s+/g, " ").trim();
+      }
+      if (full && !body) return; // the line was nothing but an ad-lib
+      if (stamps.length) stamps.forEach((m, k) => timed.push({ t: secs(m[1], m[2]), text: body, words: k ? null : words }));
+      else if (body) plain.push({ t: 0, text: body, words: null });
     });
     return timed.length ? { lines: timed.sort((a, b) => a.t - b.t), synced: true } : { lines: plain, synced: false };
   }
   function renderLyrics() {
-    const on = P.show.lyrics && (P.music.track === "custom" || P.music.track === "spotify");
+    const on = P.show.lyrics && (P.music.track === "custom" || P.music.track === "soundcloud");
     const key = on ? P.music.lyrics || "" : "";
-    if (key !== lyKey) {
-      lyKey = key; ly = parseLyrics(key);
-      lyEls = ly.lines.map((l) => el("p", "", l.text || "· · ·"));
-      lyTrack.replaceChildren(...lyEls);
-    }
-    lyBox.hidden = !lyEls.length;
-    lyIdx = -2;
+    if (key !== lyKey) { lyKey = key; ly = parseLyrics(key); lyIdx = -2; }
+    lyBox.hidden = !ly.lines.length;
+  }
+  // Swap the line on screen: the old one drifts out, the new one is built word by word.
+  function showLine(i, start, end) {
+    if (lyLine) { const old = lyLine; old.classList.add("out"); setTimeout(() => old.remove(), 600); }
+    lyLine = null; lyWords = []; lyShown = -1;
+    const line = i >= 0 ? ly.lines[i] : null;
+    const real = line && line.words; // per-word times, when the lyrics carry them
+    const words = real ? real.map((w) => w.w) : line ? line.text.split(" ").filter(Boolean) : [];
+    if (!words.length) return;
+    lyLine = el("p", "ly-line");
+    lyLine.style.setProperty("--tilt", `${(((i * 7) % 5) - 2) * 0.8}deg`);
+    // Without per-word times, pace the words across the line by their length,
+    // without dragging a short line out over a long instrumental gap.
+    const span = Math.max(0.4, Math.min(end - start, 0.9 + words.length * 0.55)) * 0.9;
+    const total = words.reduce((n, w) => n + w.length + 2, 0);
+    let acc = 0;
+    lyWords = words.map((w, k) => {
+      const e = el("span", "", w);
+      e.style.setProperty("--r", `${((k * 13) % 7) - 3}deg`);
+      lyLine.append(e);
+      if (!(real && real[k].glue)) lyLine.append(" ");
+      const at = real ? real[k].t : start + (span * acc) / total;
+      acc += w.length + 2;
+      return { e, at };
+    });
+    lyLine.dataset.end = (real ? real[real.length - 1].t + 1.2 : start + span) + 2.5;
+    lyBox.append(lyLine);
   }
   addEventListener("resize", () => (lyIdx = -2));
   (function lyLoop() {
     requestAnimationFrame(lyLoop);
-    if (!lyEls.length) return;
-    const s = songTime(), n = ly.lines.length;
-    let idx = -1, p = 0;
+    const n = ly.lines.length, s = n ? songTime() : null;
+    let idx = -1, t = 0, a = 0, b = 0;
     if (s) {
-      const t = s.t + (Number(P.music.lyricOffset) || 0);
+      t = s.t + (Number(P.music.lyricOffset) || 0);
       const at = (i) => (ly.synced ? ly.lines[i].t : s.d ? (i / n) * s.d : Infinity);
       for (let i = 0; i < n && at(i) <= t; i++) idx = i;
-      if (idx >= 0) { const a = at(idx), b = idx + 1 < n ? at(idx + 1) : a + 4; p = Math.min(1, (t - a) / Math.max(0.2, Math.min(b - a, 8))); }
+      if (idx >= 0) { a = at(idx); b = idx + 1 < n ? at(idx + 1) : a + 6; }
     }
-    if (idx !== lyIdx) {
-      lyIdx = idx;
-      const c = Math.max(0, idx);
-      lyEls.forEach((e, i) => {
-        const d = Math.abs(i - c);
-        e.classList.toggle("on", i === idx);
-        e.style.opacity = i === idx ? 1 : Math.max(0, 0.55 - d * 0.12);
-        e.style.filter = i === idx ? "" : `blur(${Math.min(3, d * 0.7)}px)`;
-      });
-      lyTrack.style.transform = `translateY(${-(lyEls[c].offsetTop + lyEls[c].offsetHeight / 2)}px)`;
+    if (idx !== lyIdx) { lyIdx = idx; showLine(idx, a, b); }
+    if (!lyLine) return;
+    let shown = -1;
+    for (let k = 0; k < lyWords.length && lyWords[k].at <= t; k++) shown = k;
+    if (shown !== lyShown) {
+      lyShown = shown;
+      lyWords.forEach((w, k) => { w.e.classList.toggle("in", k <= shown); w.e.classList.toggle("now", k === shown); });
     }
-    if (idx >= 0) lyEls[idx].style.setProperty("--p", p.toFixed(3));
+    lyLine.classList.toggle("rest", t > +lyLine.dataset.end); // fade during long gaps
   })();
 
   // ── visualiser + beat-reactive CSS ────────────────────────
@@ -884,13 +1014,15 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
   let grad, bassAvg = 0, lastViz = 0;
   (function drawViz(now) {
     const W = viz.width, H = viz.height, N = 16, bw = W / N;
-    const live = analyser && playing;
+    const live = analyser && playing && !sc;
     vc.clearRect(0, 0, W, H);
     vc.fillStyle = grad || "#fff";
     if (live) analyser.getByteFrequencyData(freq);
     for (let i = 0; i < N; i++) {
       const bin = Math.floor(Math.pow(i / N, 1.7) * 110);
-      const v = live ? freq[bin] / 255 : 0.06 + 0.05 * Math.sin(now / 500 + i * 0.6);
+      const v = live ? freq[bin] / 255
+        : sc && playing ? 0.18 + 0.3 * Math.abs(Math.sin(now / 260 + i * 1.3) * Math.sin(now / 410 + i * 0.7))
+        : 0.06 + 0.05 * Math.sin(now / 500 + i * 0.6);
       const h = Math.max(2, v * H);
       vc.fillRect(i * bw + 1.5, H - h, bw - 3, h);
     }
@@ -947,7 +1079,14 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     root.style.setProperty("--scan", amount("amt", "scan"));
     root.style.setProperty("--grain", amount("amt", "grain"));
     root.style.setProperty("--glow", amount("amt", "glow"));
-    const blur = amount("tune", "blur", 40);
+    const blur = tv("blur", 40);
+    const pic = $("bgimg");
+    pic.hidden = !imageOn();
+    if (imageOn()) {
+      const dim = Number(P.bgImage.dim), soft = Number(P.bgImage.blur) || 0;
+      pic.style.backgroundImage = `url("${imageSrc()}")`;
+      pic.style.filter = `brightness(${Number.isFinite(dim) ? Math.max(0, Math.min(1.5, dim)) : 0.6}) blur(${Math.max(0, Math.min(40, soft))}px)`;
+    }
     $("bg").style.filter = blur ? `blur(${blur}px)` : "";
     render();
     syncMusic();
@@ -955,13 +1094,17 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
   applyAll();
 
   // ── load saved settings, then run the splash ──────────────
-  const remote = fetch("/api/config").then((r) => r.json()).then((d) => {
+  const remote = fetch(`/api/config${Q}`).then((r) => r.json()).then((d) => {
+    if (d && d.user) pageName = d.user;
     if (d && d.config) { P = merge(BASE, d.config); applyAll(); }
   }).catch(() => {});
 
   (async () => {
     await Promise.race([remote, sleep(1500)]);
     loadPresence();
+    // Get the SoundCloud player ready now, so the click to enter can start it straight away
+    // (browsers only allow sound to start during a click).
+    if (P.music.track === "soundcloud") { initAudio(); loadTrack(); }
     const boot = $("boot");
     if (!reduced && P.show.boot) {
       for (const line of P.boot || []) {
@@ -982,11 +1125,39 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     setPlaying(true);
   }, { once: true });
 
+  // ── account: who is logged in ─────────────────────────────
+  const mayEdit = () => !!me.user && !me.mustChange && (me.admin || me.user === pageName);
+  // Picture and name in the top-right corner while logged in; nothing when logged out.
+  function drawMe() {
+    const chip = $("me");
+    chip.hidden = !me.user;
+    $("admin").hidden = !me.admin;
+    if (!me.user) return;
+    const mine = me.user === pageName; // on your own page, follow unsaved edits live
+    const name = (mine ? P.displayName || P.username : me.displayName) || me.user;
+    const pic = mine ? P.avatar : me.avatar === null && me.user === OWNER ? window.PROFILE.avatar : me.avatar;
+    chip.href = me.user === OWNER ? "/" : `/${me.user}`;
+    chip.title = `Logged in as @${me.user}`;
+    $("me-name").textContent = name;
+    const av = $("me-pic");
+    av.textContent = ""; av.style.backgroundImage = "";
+    if (pic) av.style.backgroundImage = `url("${String(pic).replace(/["\\\n\r]/g, "")}")`;
+    else av.textContent = name[0].toUpperCase();
+  }
+  fetch("/api/me").then((r) => r.json()).then((d) => { if (d && d.user) { me = d; drawMe(); } }).catch(() => {});
+  async function logout() {
+    try { await api("/api/logout", "POST"); } catch {}
+    me = { user: null }; setups = []; setupsLoaded = false;
+    drawMe();
+    panel.hidden = true;
+  }
+
   // ── settings panel ────────────────────────────────────────
-  let password = null, dirty = false, statusEl;
+  let dirty = false, statusEl;
+  // The login lives in a cookie the browser sends by itself, so requests need no password.
   const api = (path, method, body) => fetch(path, {
     method,
-    headers: { authorization: `Bearer ${password}`, "content-type": "application/json" },
+    headers: { "content-type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
   });
   function changed() {
@@ -1081,52 +1252,148 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
   const lines = (s) => s.split("\n").map((x) => x.trim()).filter(Boolean);
   const cols = (s) => s.split("|").map((x) => x.trim());
 
-  function buildLogin() {
+  const closeBtn = (label = "Close") => { const b = el("button", "btn", label); b.type = "button"; b.addEventListener("click", () => (panel.hidden = true)); return b; };
+  const field = (type, ph, auto) => { const i = el("input"); i.type = type; i.placeholder = ph; i.autocomplete = auto; i.setAttribute("aria-label", ph); i.spellcheck = false; return i; };
+  // A small centred form: title, a line of help, fields, buttons, and a status line.
+  function card(icon, title, help, fields, okLabel, onSubmit, extra = []) {
     panel.replaceChildren();
-    const form = el("form", "login");
-    const input = el("input");
-    input.type = "password"; input.placeholder = "password"; input.autocomplete = "current-password";
-    input.setAttribute("aria-label", "Settings password");
-    const go = el("button", "btn primary", "Unlock"); go.type = "submit";
-    const msg = el("p", "status-line");
-    const close = el("button", "btn", "Close"); close.type = "button";
-    close.addEventListener("click", () => (panel.hidden = true));
-    const lock = el("div", "lock", "🔒"); lock.setAttribute("aria-hidden", "true");
-    form.append(lock, el("h2", "", "Settings"), el("p", "muted", "Enter the password to edit this page."), input, pair(go, close), msg);
+    const form = el("form", "login"), msg = el("p", "status-line");
+    const go = el("button", "btn primary", okLabel); go.type = "submit";
+    const lock = el("div", "lock", icon); lock.setAttribute("aria-hidden", "true");
+    form.append(lock, el("h2", "", title), el("p", "muted", help), ...fields, pair(go, closeBtn()), ...extra, msg);
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       msg.textContent = "checking…"; msg.className = "status-line";
-      password = input.value;
-      try {
-        const r = await api("/api/login", "POST");
-        if (r.ok) { buildSettings(); return; }
-        msg.textContent = (await r.json().catch(() => ({}))).error || "Could not log in.";
-      } catch { msg.textContent = "Network error."; }
+      try { const err = await onSubmit(); if (!err) return; msg.textContent = err; }
+      catch { msg.textContent = "Network error."; }
       msg.className = "status-line bad";
-      password = null;
     });
     panel.append(form);
-    input.focus();
+    if (fields[0]) fields[0].focus();
+  }
+  function buildLogin() {
+    const user = field("text", "username", "username"), pass = field("password", "password", "current-password");
+    card("🔒", "Log in", "Log in to edit your page.", [user, pass], "Log in", async () => {
+      const r = await api("/api/login", "POST", { user: user.value, password: pass.value });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return d.error || "Could not log in.";
+      me = d; setups = []; setupsLoaded = false;
+      drawMe(); openPanel();
+    });
+  }
+  // First login with a password the admin handed out: it must be replaced before anything else.
+  function buildNewPassword(first) {
+    const a = field("password", "new password", "new-password"), b = field("password", "repeat it", "new-password");
+    card("🔑", first ? "Choose a password" : "Change password",
+      first ? "The password you were given only works once. Pick your own to continue." : "Changing it logs you out on your other devices.",
+      [a, b], "Save password", async () => {
+        if (a.value !== b.value) return "The two passwords don't match.";
+        const r = await api("/api/password", "POST", { password: a.value });
+        if (!r.ok) return (await r.json().catch(() => ({}))).error || "Could not save the password.";
+        me.mustChange = false;
+        openPanel();
+      });
+  }
+  // Logged in, but looking at somebody else's page.
+  function buildNotYours() {
+    panel.replaceChildren();
+    const box = el("div", "login"), lock = el("div", "lock", "👤");
+    const mine = el("a", "btn primary", "Go to my page"); mine.href = me.user === OWNER ? "/" : `/${me.user}`;
+    const out = el("button", "btn", "Log out"); out.type = "button"; out.addEventListener("click", logout);
+    box.append(lock, el("h2", "", "Not your page"), el("p", "muted", `You're logged in as @${me.user}. This is @${pageName}'s page, and you can only edit your own.`), pair(mine, out), closeBtn());
+    panel.append(box);
+  }
+  function openPanel() {
+    panel.hidden = false;
+    if (!me.user) buildLogin();
+    else if (me.mustChange) buildNewPassword(true);
+    else if (!mayEdit()) buildNotYours();
+    else buildSettings();
   }
 
-  const TABS = [["profile", "Profile"], ["cards", "Cards"], ["theme", "Theme"], ["bg", "Background"], ["music", "Music"], ["links", "Links"]];
+  // ── admin: create users, reset passwords ──────────────────
+  async function buildAdmin() {
+    panel.hidden = false;
+    panel.replaceChildren();
+    const headRow = el("div", "panel-head"), close = el("button", "btn icon", "✕");
+    close.type = "button"; close.setAttribute("aria-label", "Close"); close.addEventListener("click", () => (panel.hidden = true));
+    headRow.append(el("h2", "", "Users"), close);
+    const body = el("div", "panel-body"), pane = el("div", "pane");
+    const note = el("small", "", ""), handout = el("div", "handout"), list = el("div", "setups");
+    handout.hidden = true;
+    // Show a freshly made password once, with a copy button, for the admin to pass on.
+    const show = (d, what) => {
+      const code = el("code", "", d.password), copy = el("button", "btn", "Copy"); copy.type = "button";
+      copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(d.password); copy.textContent = "Copied"; } catch { copy.textContent = "Select it by hand"; } });
+      const linkEl = el("a", "", `${location.origin}/${d.name}`); linkEl.href = `/${d.name}`;
+      handout.replaceChildren(el("b", "", `${what} @${d.name}`), pair(code, copy),
+        el("small", "", "This password is shown only now and works for one login: they choose their own straight after."), linkEl);
+      handout.hidden = false;
+    };
+    const post = async (path, method, data) => {
+      const r = await api(path, method, data);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "That didn't work.");
+      return d;
+    };
+    const draw = async () => {
+      let d;
+      try { d = await post("/api/users", "GET"); } catch (e) { note.textContent = e.message; return; }
+      const mk = (label, cls, fn) => { const b = el("button", `btn ${cls}`, label); b.type = "button"; b.addEventListener("click", fn); return b; };
+      const rowFor = (name, sub, acts) => {
+        const rowEl = el("div", "setup"), info = el("div", "setup-info"), box = el("div", "setup-acts"), open = el("a", "", `@${name}`);
+        open.href = name === d.admin ? "/" : `/${name}`;
+        const b = el("b"); b.append(open);
+        info.append(b, el("span", "", sub)); box.append(...acts); rowEl.append(info, box);
+        return rowEl;
+      };
+      list.replaceChildren(rowFor(d.admin, "admin · you", []), ...d.users.map((u) => rowFor(u.name, u.pending ? "waiting for first login" : "active", [
+        mk("Reset password", "", async () => {
+          if (!confirm(`Give @${u.name} a new one-time password? Their current one stops working and they are logged out.`)) return;
+          try { show(await post("/api/users/reset", "POST", { name: u.name }), "New password for"); note.textContent = ""; draw(); } catch (e) { note.textContent = e.message; }
+        }),
+        mk("✕", "icon", async () => {
+          if (!confirm(`Delete @${u.name} and their whole page? This cannot be undone.`)) return;
+          try { await post(`/api/users?name=${encodeURIComponent(u.name)}`, "DELETE"); handout.hidden = true; note.textContent = `Deleted @${u.name}.`; draw(); } catch (e) { note.textContent = e.message; }
+        }),
+      ])));
+    };
+    const nameIn = field("text", "username", "off"); nameIn.maxLength = 20;
+    const create = el("button", "btn primary", "Create user"); create.type = "button";
+    const add = async () => {
+      note.textContent = "creating…";
+      try { show(await post("/api/users", "POST", { name: nameIn.value }), "Created"); nameIn.value = ""; note.textContent = ""; draw(); }
+      catch (e) { note.textContent = e.message; }
+    };
+    create.addEventListener("click", add);
+    nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    pane.append(
+      el("p", "muted", "Each user gets a page at /username and can edit only that page. You can edit all of them."),
+      section("New user", pair(nameIn, create), note, handout),
+      section("Everyone", list),
+    );
+    body.append(pane);
+    panel.append(headRow, body);
+    draw();
+  }
+
+  const TABS = [["profile", "Profile"], ["cards", "Cards"], ["theme", "Theme"], ["bg", "Background"], ["music", "Music"], ["links", "Links"], ["setups", "Setups"], ["account", "Account"]];
   let activeTab = "profile";
+  let setups = [], setupsLoaded = false; // fetched once per login
   // Small CSS sketches of each background, drawn in the current colours.
   const dark = "#050505";
   const SW = {
     veins: `repeating-linear-gradient(115deg,transparent 0 7px,var(--c1) 7px 8px),${dark}`,
     nebula: `radial-gradient(circle at 30% 40%,var(--c1),transparent 60%),radial-gradient(circle at 75% 60%,var(--c2),transparent 55%),#07070f`,
-    warp: `repeating-conic-gradient(from 0deg at 50% 50%,var(--c1) 0 2deg,transparent 2deg 14deg),${dark}`,
-    grid: `repeating-linear-gradient(90deg,var(--c1) 0 1px,transparent 1px 9px),repeating-linear-gradient(0deg,var(--c1) 0 1px,transparent 1px 6px),${dark}`,
-    rain: `linear-gradient(${dark},transparent),repeating-linear-gradient(90deg,transparent 0 5px,var(--c1) 5px 6px),${dark}`,
-    aurora: `linear-gradient(180deg,transparent 20%,var(--c1) 45%,var(--c2) 60%,transparent 85%),${dark}`,
-    liquid: `linear-gradient(120deg,var(--c1),var(--c2),var(--c1))`,
-    tunnel: `repeating-radial-gradient(circle,transparent 0 5px,var(--c1) 5px 6px),${dark}`,
-    stars: `radial-gradient(circle at 20% 30%,var(--c3) 0 1px,transparent 1.5px),radial-gradient(circle at 70% 60%,var(--c1) 0 1px,transparent 1.5px),radial-gradient(circle at 45% 80%,var(--c3) 0 1px,transparent 1.5px),radial-gradient(circle at 85% 20%,var(--c2) 0 1px,transparent 1.5px),#05050c`,
-    hive: `repeating-linear-gradient(60deg,transparent 0 6px,var(--c1) 6px 7px),repeating-linear-gradient(-60deg,transparent 0 6px,var(--c1) 6px 7px),${dark}`,
-    waves: `repeating-linear-gradient(0deg,transparent 0 4px,var(--c1) 4px 5px),${dark}`,
-    inferno: `linear-gradient(0deg,var(--c3),var(--c2) 25%,var(--c1) 55%,${dark} 90%)`,
-    blobs: `radial-gradient(circle at 30% 50%,var(--c1) 0 22%,transparent 24%),radial-gradient(circle at 68% 45%,var(--c2) 0 16%,transparent 18%),${dark}`,
+    smoke: `radial-gradient(ellipse at 40% 70%,#3a3a40,transparent 60%),radial-gradient(ellipse at 65% 35%,color-mix(in srgb,var(--c1) 50%,transparent),transparent 55%),${dark}`,
+    magma: `linear-gradient(60deg,transparent 46%,var(--c2) 48% 52%,transparent 54%),linear-gradient(-50deg,transparent 46%,var(--c1) 48% 52%,transparent 54%),#120a08`,
+    storm: `linear-gradient(100deg,transparent 47%,var(--c3) 49% 50%,transparent 52%),radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--c1) 40%,transparent),transparent 70%),${dark}`,
+    silk: `repeating-linear-gradient(170deg,${dark} 0 5px,var(--c1) 9px,var(--c3) 10px,${dark} 14px)`,
+    ink: `radial-gradient(circle at 35% 55%,transparent 30%,var(--c1) 34%,transparent 40%),radial-gradient(circle at 70% 40%,transparent 18%,var(--c2) 22%,transparent 28%),${dark}`,
+    web: `linear-gradient(35deg,transparent 48%,var(--c1) 49% 51%,transparent 52%),linear-gradient(-55deg,transparent 48%,var(--c1) 49% 51%,transparent 52%),radial-gradient(circle,var(--c3) 0 2px,transparent 3px),${dark}`,
+    caustics: `radial-gradient(circle at 30% 30%,transparent 30%,var(--c1) 34%,transparent 38%),radial-gradient(circle at 70% 60%,transparent 34%,var(--c1) 38%,transparent 42%),color-mix(in srgb,var(--c1) 12%,${dark})`,
+    galaxy: `radial-gradient(circle,var(--c3) 0 6%,var(--c1) 18%,transparent 62%),#05050c`,
+    eclipse: `radial-gradient(circle,#000 0 26%,var(--c3) 29%,var(--c1) 36%,transparent 68%),${dark}`,
     void: `radial-gradient(circle,color-mix(in srgb,var(--c1) 35%,transparent),transparent 70%),${dark}`,
   };
 
@@ -1200,14 +1467,57 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
         box.append(slider(label, () => P[key][k], (v) => (P[key][k] = v), min, max, step, unit)));
       return box;
     };
-    const resetTune = el("button", "btn", "Reset sliders"); resetTune.type = "button";
-    resetTune.addEventListener("click", () => { P.tune = clone(DEFAULTS.tune); P.amt = clone(DEFAULTS.amt); buildSettings(); changed(); });
+    const own = () => ((P.bgs = P.bgs || {})[P.background] = P.bgs[P.background] || {});
+    const one = (label, get, set, min, max, step, unit) => slider(label, get, set, min, max, step, unit);
+    // The sliders change with the background: its own options first, then the shared ones.
+    const tuneBox = el("div", "sub");
+    const drawTune = () => {
+      const sc = SCENES[P.background] || SCENES.veins;
+      const mine = el("div", "sliders"), shared = el("div", "sliders");
+      (sc.opts || []).forEach(([k, label, min, max], i) => mine.append(one(label, () => sv(i), (v) => (own()[k] = v), min, max)));
+      [["speed", "Speed", 0, 3], ["bright", "Brightness", 0.2, 2], ["zoom", "Zoom", 0.4, 2.5], ["react", "Beat reaction", 0, 3],
+        ["mouse", "Mouse pull", 0, 3], ["vignette", "Edge darkening", 0, 1.5], ["blur", "Blur", 0, 20, 1, "px"]]
+        .forEach(([k, label, min, max, step, unit]) => shared.append(one(label, () => tv(k, 40), (v) => (own()[k] = v), min, max, step, unit)));
+      const resetBg = el("button", "btn", `Reset ${sc.label.replace(/ \(.*/, "")}`); resetBg.type = "button";
+      resetBg.addEventListener("click", () => { delete P.bgs[P.background]; drawTune(); changed(); });
+      tuneBox.replaceChildren(section(`${sc.label.replace(/ \(.*/, "")} settings`, mine), section("Motion and light", shared, resetBg));
+    };
+    drawTune();
+
+    // picture behind the effect
+    const im = () => (P.bgImage = P.bgImage || clone(DEFAULTS.bgImage));
+    const imgUrl = text(() => (String(im().src).startsWith("/api/") ? "" : im().src), (v) => { im().src = v.trim(); if (im().src) im().on = true; }, "https://… or upload below");
+    const imgUp = upload("Upload image", "image/*", async (f, note) => {
+      note.textContent = "uploading…";
+      try {
+        // Shrink to at most 2560px wide so it loads fast for visitors.
+        const bmp = await createImageBitmap(f);
+        const k = Math.min(1, 2560 / bmp.width);
+        const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+        c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+        const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.86));
+        const r = await fetch("/api/image", { method: "PUT", headers: { "content-type": "image/jpeg" }, body: blob });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { note.textContent = d.error || "Upload failed."; return; }
+        im().src = d.src; im().on = true; imgUrl.value = "";
+        note.textContent = `Uploaded ${f.name}. Press Save to make it live.`;
+        buildSettings(); changed();
+      } catch { note.textContent = "Could not read that image."; }
+    });
+    const imgSec = section("Picture behind the effect",
+      el("p", "muted", "Dark parts of the background turn see-through, so the effect glows on top of your picture."),
+      toggle("Show a picture behind", () => im().on, (v) => (im().on = v)),
+      group("Picture", imgUrl, imgUp),
+      sliders("bgImage", [["dim", "Picture brightness", 0, 1.2], ["blur", "Picture blur", 0, 20, 1, "px"], ["cover", "Effect strength", 0.3, 6]]),
+    );
+
+    const resetAmt = el("button", "btn", "Reset overlays"); resetAmt.type = "button";
+    resetAmt.addEventListener("click", () => { P.amt = clone(DEFAULTS.amt); buildSettings(); changed(); });
     const background = [
-      section("Effect", tiles(Object.entries(SCENES).map(([k, s]) => [k, s.label, SW[k]]), () => P.background, (v) => (P.background = v))),
-      section("Tuning", sliders("tune", [["speed", "Speed", 0, 3], ["bright", "Brightness", 0.2, 2], ["zoom", "Zoom", 0.4, 2.5],
-        ["react", "Beat reaction", 0, 3], ["mouse", "Mouse pull", 0, 3], ["vignette", "Edge darkening", 0, 1.5], ["blur", "Blur", 0, 20, 1, "px"]])),
+      section("Effect", tiles(Object.entries(SCENES).map(([k, sc]) => [k, sc.label, SW[k]]), () => P.background, (v) => { P.background = v; drawTune(); })),
+      tuneBox, imgSec,
       section("Overlays", fxGrid, sliders("amt", [["scan", "Scanline strength", 0, 3], ["grain", "Grain strength", 0, 3],
-        ["embers", "Ember amount", 0, 3], ["tilt", "Tilt strength", 0, 2], ["glow", "Card glow", 0, 2.5]]), resetTune),
+        ["embers", "Ember amount", 0, 3], ["tilt", "Tilt strength", 0, 2], ["glow", "Card glow", 0, 2.5]]), resetAmt),
     ];
 
     // music
@@ -1219,12 +1529,13 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
       try {
         const r = await fetch("/api/track", {
           method: "PUT",
-          headers: { authorization: `Bearer ${password}`, "content-type": f.type || "audio/mpeg" },
+          headers: { "content-type": f.type || "audio/mpeg" },
           body: f,
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { note.textContent = d.error || "Upload failed."; return; }
         P.music.src = d.src;
+        await normalise(await f.arrayBuffer());
         P.music.title = f.name.replace(/\.[^.]+$/, "");
         titleIn.value = P.music.title;
         note.textContent = `Uploaded ${f.name}. Press Save to make it live.`;
@@ -1233,31 +1544,52 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     });
     song.note.textContent = P.music.src ? "A song is uploaded. Upload another to replace it." : "No song uploaded yet (max 20 MB).";
     const artistIn = text(() => P.music.artist, (v) => (P.music.artist = v));
+    const loudNote = el("small", "", "");
+    const trim = el("div");
+    const drawTrim = () => trim.replaceChildren(sliders("music", [["gainDb", "Volume trim", -24, 12, 0.1, " dB"]]));
+    const describe = () => (loudNote.textContent = P.music.track === "soundcloud"
+      ? "SoundCloud's audio can't be measured from here, so set the level by ear. It can only be turned down."
+      : P.music.lufs == null ? "Not measured yet."
+      : `Measured ${(+P.music.lufs).toFixed(1)} LUFS, playing at ${(+P.music.lufs + trimDb()).toFixed(1)} LUFS.`);
+    // Measures the song and sets the trim so it plays at the target loudness.
+    async function normalise(bytes) {
+      loudNote.textContent = "measuring loudness…";
+      try {
+        const m = await measureLoudness(bytes);
+        P.music.lufs = Math.round(m.lufs * 10) / 10;
+        P.music.gainDb = gainFor(m);
+        drawTrim(); changed(); describe();
+        if (P.music.lufs + P.music.gainDb < TARGET_LUFS - 0.2) loudNote.textContent += " Held below −14 so the peaks don't clip.";
+      } catch { loudNote.textContent = "Could not measure that file. Set the level by hand."; }
+    }
+    const norm = el("button", "btn", "Normalise to −14 LUFS"); norm.type = "button";
+    norm.addEventListener("click", async () => {
+      if (!P.music.src) { loudNote.textContent = "Upload a song first."; return; }
+      try { await normalise(await (await fetch(P.music.src)).arrayBuffer()); }
+      catch { loudNote.textContent = "Could not load the uploaded song."; }
+    });
+    drawTrim();
+    trim.addEventListener("input", describe);
+    const loudSec = section("Loudness", loudNote, trim, norm);
     custom.append(group("Your song", song));
 
-    // spotify link
-    const spNote = el("small", "", "Paste a track link. Visitors not logged in to Spotify hear a 30-second preview.");
-    let lastId = spotifyId(P.music.spotify);
-    const spIn = text(() => P.music.spotify, (v) => {
-      P.music.spotify = v.trim();
-      const id = spotifyId(v);
-      if (!id) { spNote.textContent = v.trim() ? "That doesn't look like a Spotify track link." : ""; lastId = ""; return; }
-      if (id === lastId) return;
-      lastId = id;
-      spNote.textContent = "looking up track…";
-      fetch(`/api/spotify?id=${id}`).then((r) => r.json()).then((d) => {
-        if (id !== lastId) return;
-        if (d.error) { spNote.textContent = d.error; return; }
-        P.music.title = titleIn.value = d.title; P.music.artist = artistIn.value = d.artist;
-        spNote.textContent = `Found ${d.title}${d.artist ? ` — ${d.artist}` : ""}.`;
-        changed();
-      }).catch(() => (spNote.textContent = "Could not reach Spotify."));
-    }, "https://open.spotify.com/track/…");
-    const spotify = row("Spotify track link", spIn);
-    spotify.append(spNote);
+    // soundcloud link
+    const scNote = el("small", "", "Paste the full link to a public SoundCloud track. The whole song plays.");
+    const scIn = text(() => P.music.soundcloud, (v) => {
+      P.music.soundcloud = v.trim();
+      scNote.textContent = !v.trim() ? "" : scUrl(v) ? "loading track…" : "That doesn't look like a SoundCloud track link.";
+    }, "https://soundcloud.com/artist/track");
+    scInfo = (snd) => {
+      if (!scIn.isConnected) return;
+      P.music.title = titleIn.value = snd.title || ""; P.music.artist = artistIn.value = (snd.user && snd.user.username) || "";
+      scNote.textContent = `Loaded ${P.music.title}${P.music.artist ? ` — ${P.music.artist}` : ""}.`;
+      changed();
+    };
+    const scRow = row("SoundCloud track link", scIn);
+    scRow.append(scNote);
 
     // lyrics
-    const lyNote = el("small", "", "Timed lines look like [00:12.50] words. Plain lines are spread evenly over the song.");
+    const lyNote = el("small", "", "Find online looks for word-by-word timing first. Timed lines look like [00:12.50] words; plain lines are spread evenly. Bracketed ad-libs like (yeah) are hidden.");
     const lyArea = area(() => P.music.lyrics, (v) => (P.music.lyrics = v), "[00:12.50] first line\n[00:16.10] second line", 7);
     const setLyrics = (v, msg) => { P.music.lyrics = lyArea.value = v; lyNote.textContent = msg; changed(); };
     const find = el("button", "btn", "Find online"); find.type = "button";
@@ -1265,18 +1597,29 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
       const title = (P.music.title || "").trim();
       if (!title) { lyNote.textContent = "Fill in the song title first."; return; }
       lyNote.textContent = "searching…";
+      const dur = (songTime() || {}).d || 0;
+      // First choice: lyrics with a time for every word.
+      let got = null;
+      try {
+        const r = await api(`/api/lyrics?${new URLSearchParams({ title, artist: P.music.artist || "", duration: dur ? dur.toFixed(1) : "" })}`, "GET");
+        if (r.ok) got = await r.json();
+      } catch {}
+      if (got && got.words) { setLyrics(got.lyrics, `Word-by-word lyrics found for ${got.title} — ${got.artist}.`); return; }
       try {
         const q = new URLSearchParams({ track_name: title });
         if (P.music.artist) q.set("artist_name", P.music.artist.split(",")[0].trim());
         const list = await (await fetch(`https://lrclib.net/api/search?${q}`)).json();
-        const dur = (songTime() || {}).d || 0;
         const near = (x) => (dur ? Math.abs((x.duration || 0) - dur) : 0);
         const timed = (Array.isArray(list) ? list : []).filter((x) => x.syncedLyrics).sort((a, b) => near(a) - near(b))[0];
         const any = timed || (Array.isArray(list) ? list : []).find((x) => x.plainLyrics);
+        if (!timed && got) { setLyrics(got.lyrics, `Line-timed lyrics found for ${got.title} — ${got.artist}.`); return; }
         if (!any) { lyNote.textContent = "Nothing found. Paste the lyrics and use Tap to sync."; return; }
         setLyrics(timed ? timed.syncedLyrics : any.plainLyrics,
-          `${timed ? "Timed" : "Untimed"} lyrics found for ${any.trackName} — ${any.artistName}.`);
-      } catch { lyNote.textContent = "Could not reach the lyrics service."; }
+          `${timed ? "Line-timed" : "Untimed"} lyrics found for ${any.trackName} — ${any.artistName}.`);
+      } catch {
+        if (got) setLyrics(got.lyrics, `Line-timed lyrics found for ${got.title} — ${got.artist}.`);
+        else lyNote.textContent = "Could not reach the lyrics service.";
+      }
     });
     const lrc = upload("Upload .lrc", ".lrc,.txt,text/plain", async (f, note) => {
       if (f.size > 200_000) { note.textContent = "That file is too large to be lyrics."; return; }
@@ -1291,7 +1634,7 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
       if (!tapping) {
         const todo = parseLyrics(P.music.lyrics).lines.map((l) => l.text).filter(Boolean);
         if (!todo.length) { lyNote.textContent = "Paste the lyrics first, one line per row."; return; }
-        if (!songTime()) { lyNote.textContent = "Enter the page and pick your upload or a Spotify link first."; return; }
+        if (!songTime()) { lyNote.textContent = "Enter the page and pick your upload or a SoundCloud link first."; return; }
         tapping = { todo, done: [] };
         restartSong();
         tap.textContent = "Tap: line 1"; tap.classList.add("primary");
@@ -1317,13 +1660,15 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     );
     const showCustom = () => {
       custom.hidden = P.music.track !== "custom";
-      spotify.hidden = P.music.track !== "spotify";
-      lyricsSec.hidden = custom.hidden && spotify.hidden;
+      scRow.hidden = P.music.track !== "soundcloud";
+      lyricsSec.hidden = loudSec.hidden = custom.hidden && scRow.hidden;
+      norm.hidden = custom.hidden;
+      describe();
     };
     const music = [
-      section("Track", choices([...Object.entries(TRACKS).map(([k, t]) => [k, t.title]), ["custom", "Your upload"], ["spotify", "Spotify link"], ["off", "No music"]],
+      section("Track", choices([...Object.entries(TRACKS).map(([k, t]) => [k, t.title]), ["custom", "Your upload"], ["soundcloud", "SoundCloud link"], ["off", "No music"]],
         () => P.music.track, (v) => { P.music.track = v; showCustom(); })),
-      custom, spotify, lyricsSec,
+      custom, scRow, loudSec, lyricsSec,
     ];
     showCustom();
 
@@ -1341,7 +1686,65 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     ];
 
     // tabs
-    const content = { profile, cards, theme, bg: background, music, links: linkSec };
+    // setups: named snapshots of the whole page, kept privately on the worker
+    const setupList = el("div", "setups"), setupNote = el("small", "", "loading…");
+    const snapshot = () => clone(P);
+    const putSetups = async (msg) => {
+      try {
+        const r = await api(`/api/setups${Q}`, "PUT", setups);
+        setupNote.textContent = r.ok ? msg : (await r.json().catch(() => ({}))).error || "Could not save setups.";
+      } catch { setupNote.textContent = "Network error."; }
+      drawSetups();
+    };
+    const drawSetups = () => {
+      setupList.replaceChildren(...setups.map((su, i) => {
+        const rowEl = el("div", "setup"), info = el("div", "setup-info"), acts = el("div", "setup-acts");
+        const d = su.data || {}, sw = el("i");
+        const cols = Array.isArray(d.accent) ? d.accent : accent;
+        sw.style.background = `linear-gradient(135deg, ${cols[0]}, ${cols[1]})`;
+        info.append(el("b", "", su.name), el("span", "", `${(SCENES[d.background] || SCENES.veins).label} · @${d.username || ""}`));
+        const mk = (label, cls, fn) => { const b = el("button", `btn ${cls}`, label); b.type = "button"; b.addEventListener("click", fn); return b; };
+        acts.append(
+          mk("Load", "primary", () => { P = merge(BASE, su.data); buildSettings(); changed(); setupNote.textContent = `Loaded “${su.name}”. Press Save to make it live.`; }),
+          mk("Update", "", () => { su.data = snapshot(); putSetups(`Updated “${su.name}” with the current page.`); }),
+          mk("✕", "icon", () => { if (confirm(`Delete the setup “${su.name}”?`)) { setups.splice(i, 1); putSetups("Deleted."); } }),
+        );
+        rowEl.append(sw, info, acts);
+        return rowEl;
+      }));
+      if (!setups.length) setupList.append(el("p", "muted", "No setups yet."));
+    };
+    const setupName = el("input"); setupName.type = "text"; setupName.placeholder = "name, e.g. night mode"; setupName.maxLength = 40;
+    const addSetup = el("button", "btn primary", "Save current as setup"); addSetup.type = "button";
+    addSetup.addEventListener("click", () => {
+      const name = setupName.value.trim();
+      if (!name) { setupNote.textContent = "Give the setup a name first."; return; }
+      const at = setups.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
+      if (at >= 0) setups[at].data = snapshot(); else setups.push({ name, data: snapshot() });
+      setupName.value = "";
+      putSetups(`Saved “${name}”.`);
+    });
+    if (setupsLoaded) { setupNote.textContent = ""; drawSetups(); }
+    else api(`/api/setups${Q}`, "GET").then((r) => r.json()).then((d) => {
+      setups = Array.isArray(d.setups) ? d.setups : []; setupsLoaded = true; setupNote.textContent = ""; drawSetups();
+    }).catch(() => (setupNote.textContent = "Could not load setups."));
+    const setupTab = [
+      el("p", "muted", "A setup remembers everything on the page: picture, name, links, colours, background and its sliders, song and lyrics. Load one, then press Save to put it live."),
+      section("Save", pair(setupName, addSetup), setupNote),
+      section("Your setups", setupList),
+    ];
+
+    // account
+    const outBtn = el("button", "btn", "Log out"); outBtn.type = "button"; outBtn.addEventListener("click", logout);
+    const pwBtn = el("button", "btn", "Change password"); pwBtn.type = "button"; pwBtn.addEventListener("click", () => buildNewPassword(false));
+    const pageLink = el("a", "", `${location.origin}/${pageName === OWNER ? "" : pageName}`); pageLink.href = pageName === OWNER ? "/" : `/${pageName}`;
+    const account = [
+      section("Logged in", el("p", "muted", `@${me.user}${me.admin ? " · admin" : ""}${me.user === pageName ? "" : ` · editing @${pageName}'s page`}`),
+        me.admin ? el("p", "muted", "Your password is the ADMIN_PASSWORD secret on the worker. New users are made from the admin button above the gear.") : pwBtn, outBtn),
+      section("This page", pageLink),
+    ];
+
+    const content = { profile, cards, theme, bg: background, music, links: linkSec, setups: setupTab, account };
     const tabBar = el("div", "tabs"); tabBar.setAttribute("role", "tablist");
     const body = el("div", "panel-body");
     const panes = {};
@@ -1372,10 +1775,10 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     save.addEventListener("click", async () => {
       statusEl.textContent = "saving…"; statusEl.className = "status-line";
       try {
-        const r = await api("/api/config", "PUT", P);
+        const r = await api(`/api/config${Q}`, "PUT", P);
         if (r.ok) { dirty = false; statusEl.textContent = "saved — live for everyone"; statusEl.className = "status-line good"; return; }
         statusEl.textContent = (await r.json().catch(() => ({}))).error || "Save failed.";
-        if (r.status === 401) password = null;
+        if (r.status === 401) { me = { user: null }; drawMe(); }
       } catch { statusEl.textContent = "Network error."; }
       statusEl.className = "status-line bad";
     });
@@ -1385,11 +1788,15 @@ col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // s
     panel.append(headRow, tabBar, body, foot);
   }
 
-  $("gear").addEventListener("click", () => {
-    if (!panel.hidden) { panel.hidden = true; return; }
-    panel.hidden = false;
-    if (password) buildSettings(); else buildLogin();
+  const dock = $("dock");
+  $("gear").addEventListener("click", () => { if (!panel.hidden) { panel.hidden = true; return; } openPanel(); });
+  $("admin").addEventListener("click", () => { if (me.admin) buildAdmin(); });
+  // The gear stays out of sight until the pointer is within 200px of it.
+  addEventListener("pointermove", (e) => {
+    const b = dock.getBoundingClientRect();
+    dock.classList.toggle("near", Math.hypot(e.clientX - (b.left + b.width / 2), e.clientY - (b.bottom - 19)) < 200);
   });
+  document.addEventListener("pointerleave", () => dock.classList.remove("near"));
   addEventListener("keydown", (e) => { if (e.key === "Escape") panel.hidden = true; });
   addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
 })();

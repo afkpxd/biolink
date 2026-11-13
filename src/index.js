@@ -1,99 +1,376 @@
-// Cloudflare Worker: serves ./public, a view counter, and the saved page settings.
-// Settings live in KV and can only be written with the ADMIN_PASSWORD secret.
+// Cloudflare Worker: serves ./public and the API behind it.
+//
+// Every user has a page at /<username>; "/" is the admin's page. The admin's name is the
+// ADMIN_USER var and their password is the ADMIN_PASSWORD secret, so the admin can never be
+// locked out. Other users are created by the admin and live in KV.
+//
+// KV keys:  user:<name>      account (password hash, flags)
+//           session:<token>  a login, expires after 30 days
+//           config:<name>    that user's page settings        (admin: plain "config")
+//           setups:<name>    that user's saved setups         (admin: plain "setups")
+//           views:<name>     that page's view count           (admin: plain "views")
+//           track:<v>, image:<v>   uploaded files
 const MAX_CONFIG_BYTES = 400_000;
-const MAX_TRACK_BYTES = 20 * 1024 * 1024; // KV values cap at 25 MB
+const MAX_SETUPS_BYTES = 4_000_000;
+const SESSION_SECONDS = 30 * 24 * 3600;
+const NAME = /^[a-z0-9_]{2,20}$/;
+const RESERVED = new Set(["api", "admin", "login", "logout", "settings", "index", "app", "style", "config", "avatar",
+  "assets", "static", "public", "favicon", "robots", "user", "users", "null", "undefined"]);
+// Uploaded files, kept in KV under "<kind>:<version>" (KV values cap at 25 MB).
+const BLOBS = {
+  track: { type: "audio/", max: 20 * 1024 * 1024, wrong: "That is not an audio file.", big: "Song is too large (limit 20 MB)." },
+  image: { type: "image/", max: 8 * 1024 * 1024, wrong: "That is not an image.", big: "Image is too large (limit 8 MB)." },
+};
+
+const adminName = (env) => String(env.ADMIN_USER || "afkp").toLowerCase();
+// The admin's data predates accounts and stays under the original plain keys.
+const keyFor = (env, kind, user) => (user === adminName(env) ? kind : `${kind}:${user}`);
 
 export default {
-  async fetch(request, env) {
-    const { pathname } = new URL(request.url);
-
-    if (pathname === "/api/views") {
-      if (!env.KV) return json({ views: null });
-      let views = parseInt((await env.KV.get("views")) || "0", 10) || 0;
-      if (request.method === "POST") {
-        views += 1;
-        await env.KV.put("views", String(views));
-      }
-      return json({ views });
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) {
+      try { return await api(request, env, ctx, url); }
+      catch (e) { console.error(e); return json({ error: "Something went wrong on the server." }, 500); }
     }
-
-    if (pathname === "/api/login" && request.method === "POST") {
-      const fail = await denied(request, env);
-      return fail || json({ ok: true });
+    // /<username> shows that user's page: the same page files, which then load that user's settings.
+    const seg = url.pathname.slice(1).replace(/\/$/, "").toLowerCase();
+    if ((request.method === "GET" || request.method === "HEAD") && NAME.test(seg) && env.KV
+      && (seg === adminName(env) || await env.KV.get(`user:${seg}`))) {
+      return env.ASSETS.fetch(new Request(new URL("/", url), request));
     }
-
-    if (pathname === "/api/config") {
-      if (request.method === "GET") {
-        const saved = env.KV ? await env.KV.get("config", "json") : null;
-        return json({ config: saved });
-      }
-      if (request.method === "PUT") {
-        const fail = await denied(request, env);
-        if (fail) return fail;
-        if (!env.KV) return json({ error: "No KV namespace is bound, so settings cannot be saved." }, 503);
-        const body = await request.text();
-        if (body.length > MAX_CONFIG_BYTES) return json({ error: "Settings are too large (try a smaller picture)." }, 413);
-        let parsed;
-        try { parsed = JSON.parse(body); } catch { return json({ error: "Invalid JSON." }, 400); }
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "Invalid settings." }, 400);
-        await env.KV.put("config", JSON.stringify(parsed));
-        return json({ ok: true });
-      }
-      return json({ error: "Method not allowed." }, 405);
-    }
-
-    if (pathname === "/api/track") {
-      if (!env.KV) return json({ error: "No KV namespace is bound, so songs cannot be stored." }, 503);
-      if (request.method === "GET" || request.method === "HEAD") return serveTrack(request, env);
-      if (request.method === "PUT") {
-        const fail = await denied(request, env);
-        if (fail) return fail;
-        const type = (request.headers.get("content-type") || "").split(";")[0].trim();
-        if (!type.startsWith("audio/")) return json({ error: "That is not an audio file." }, 415);
-        const bytes = await request.arrayBuffer();
-        if (bytes.byteLength === 0) return json({ error: "The file is empty." }, 400);
-        if (bytes.byteLength > MAX_TRACK_BYTES) return json({ error: "Song is too large (limit 20 MB)." }, 413);
-        const v = Date.now().toString(36);
-        await env.KV.put("track", bytes, { metadata: { type, v } });
-        // The version in the URL lets browsers cache the song forever yet see a new upload at once.
-        return json({ ok: true, src: `/api/track?v=${v}`, size: bytes.byteLength });
-      }
-      return json({ error: "Method not allowed." }, 405);
-    }
-
-    if (pathname === "/api/spotify") return spotifyInfo(new URL(request.url).searchParams.get("id") || "");
-
     return env.ASSETS.fetch(request);
   },
 };
 
-// Looks up a track's title, artist and length from Spotify's public embed pages (no API key needed).
-async function spotifyInfo(id) {
-  if (!/^[A-Za-z0-9]{22}$/.test(id)) return json({ error: "That is not a Spotify track link." }, 400);
-  const out = { id, title: "", artist: "", duration: 0, cover: "" };
-  try {
-    const r = await fetch(`https://open.spotify.com/oembed?url=https://open.spotify.com/track/${id}`);
-    if (r.ok) { const d = await r.json(); out.title = d.title || ""; out.cover = d.thumbnail_url || ""; }
-  } catch {}
-  try {
-    const r = await fetch(`https://open.spotify.com/embed/track/${id}`, { headers: { "user-agent": "Mozilla/5.0" } });
-    const html = r.ok ? await r.text() : "";
-    const artists = /"artists":\[(.*?)\]/.exec(html);
-    if (artists) out.artist = [...artists[1].matchAll(/"name":"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`)).join(", ");
-    const dur = /"duration":(\d+)/.exec(html);
-    if (dur) out.duration = Number(dur[1]) / 1000;
-  } catch {}
-  if (!out.title) return json({ error: "Could not find that track on Spotify." }, 404);
-  return json(out);
+async function api(request, env, ctx, url) {
+  const path = url.pathname.slice(5), method = request.method;
+  const read = method === "GET" || method === "HEAD";
+  if (!env.KV) return json({ error: "No KV namespace is bound, so nothing can be stored." }, 503);
+  // Logins ride on a cookie, so refuse changes that another website tries to make with it.
+  const origin = request.headers.get("origin");
+  if (!read && origin && new URL(origin).host !== url.host) return json({ error: "Bad origin." }, 403);
+
+  const me = await session(request, env);
+  const admin = adminName(env);
+  const exists = async (u) => u === admin || !!(await env.KV.get(`user:${u}`));
+  // Which page a request is about: ?u=<name>, or the admin's when absent.
+  const page = (url.searchParams.get("u") || admin).toLowerCase();
+  if (!NAME.test(page)) return json({ error: "No such page." }, 404);
+  const signedIn = () => (!me ? json({ error: "Log in first." }, 401)
+    : me.mustChange ? json({ error: "Set your own password first." }, 403) : null);
+  // A user may change only their own page; the admin may change any.
+  const mayEdit = () => signedIn() || (me.admin || me.user === page ? null : json({ error: "You can only edit your own page." }, 403));
+  const body = async (max) => {
+    const text = await request.text();
+    if (text.length > max) return { tooBig: true };
+    try { return { value: JSON.parse(text) }; } catch { return { bad: true }; }
+  };
+
+  if (path === "views") {
+    if (!(await exists(page))) return json({ views: null });
+    const key = keyFor(env, "views", page);
+    let views = parseInt((await env.KV.get(key)) || "0", 10) || 0;
+    if (method === "POST") { views += 1; await env.KV.put(key, String(views)); }
+    return json({ views });
+  }
+
+  // ── accounts ──────────────────────────────────────────────
+  if (path === "login" && method === "POST") {
+    const b = (await body(2000)).value || {};
+    const name = String(b.user || "").trim().toLowerCase().replace(/^@/, ""), given = String(b.password || "");
+    let ok = false, sv = 0;
+    if (name === admin) {
+      if (!env.ADMIN_PASSWORD) return json({ error: "ADMIN_PASSWORD is not set on the worker." }, 503);
+      ok = await sameText(given, env.ADMIN_PASSWORD);
+      sv = await adminStamp(env);
+    } else if (NAME.test(name)) {
+      const rec = await env.KV.get(`user:${name}`, "json");
+      // Hash even when the user does not exist, so the reply takes the same time either way.
+      const hash = await hashPassword(given, rec ? rec.salt : "00".repeat(16));
+      ok = !!rec && sameHex(hash, rec.hash);
+      sv = rec ? rec.sv : 0;
+    }
+    if (!ok) {
+      await new Promise((r) => setTimeout(r, 600)); // slow down guessing
+      return json({ error: "Wrong username or password." }, 401);
+    }
+    const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+    await env.KV.put(`session:${token}`, JSON.stringify({ user: name, sv }), { expirationTtl: SESSION_SECONDS });
+    const out = json(await whoAmI(env, await session(new Request(url, { headers: { cookie: `sid=${token}` } }), env)));
+    out.headers.set("set-cookie", `sid=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_SECONDS}`);
+    return out;
+  }
+  if (path === "logout" && method === "POST") {
+    if (me) await env.KV.delete(`session:${me.token}`);
+    const out = json({ ok: true });
+    out.headers.set("set-cookie", "sid=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
+    return out;
+  }
+  if (path === "me") return json(await whoAmI(env, me));
+  if (path === "password" && method === "POST") {
+    if (!me) return json({ error: "Log in first." }, 401);
+    if (me.admin) return json({ error: "The admin password is set on the worker: npx wrangler secret put ADMIN_PASSWORD" }, 400);
+    const b = (await body(2000)).value || {};
+    const next = String(b.password || "");
+    if (next.length < 8 || next.length > 200) return json({ error: "Use at least 8 characters." }, 400);
+    const rec = me.rec;
+    rec.salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    rec.hash = await hashPassword(next, rec.salt);
+    rec.mustChange = false;
+    rec.sv += 1; // signs out every other device
+    await env.KV.put(`user:${me.user}`, JSON.stringify(rec));
+    await env.KV.put(`session:${me.token}`, JSON.stringify({ user: me.user, sv: rec.sv }), { expirationTtl: SESSION_SECONDS });
+    return json({ ok: true });
+  }
+
+  // ── admin: manage users ───────────────────────────────────
+  if (path === "users" || path === "users/reset") {
+    if (!me || !me.admin) return json({ error: "Only the admin can manage users." }, 403);
+    if (path === "users" && method === "GET") {
+      const { keys } = await env.KV.list({ prefix: "user:" });
+      const users = (await Promise.all(keys.map((k) => env.KV.get(k.name, "json")))).filter(Boolean)
+        .map((r) => ({ name: r.name, uid: r.uid, created: r.created, pending: !!r.mustChange }))
+        .sort((a, b) => (a.created || 0) - (b.created || 0));
+      return json({ admin, users });
+    }
+    if (path === "users" && method === "POST") {
+      const name = String(((await body(2000)).value || {}).name || "").trim().toLowerCase().replace(/^@/, "");
+      if (!NAME.test(name)) return json({ error: "Usernames are 2–20 characters: letters, numbers or _." }, 400);
+      if (RESERVED.has(name) || name === admin) return json({ error: "That name is reserved." }, 400);
+      if (await env.KV.get(`user:${name}`)) return json({ error: "That user already exists." }, 409);
+      const uid = (parseInt((await env.KV.get("uidseq")) || "1", 10) || 1) + 1; // the admin is 1
+      await env.KV.put("uidseq", String(uid));
+      const password = tempPassword(), salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+      await env.KV.put(`user:${name}`, JSON.stringify({ name, uid, salt, hash: await hashPassword(password, salt), mustChange: true, sv: 1, created: Date.now() }));
+      await env.KV.put(`config:${name}`, JSON.stringify({ username: name, displayName: name, uid: String(uid) }));
+      return json({ name, password });
+    }
+    if (path === "users/reset" && method === "POST") {
+      const name = String(((await body(2000)).value || {}).name || "").toLowerCase();
+      const rec = NAME.test(name) ? await env.KV.get(`user:${name}`, "json") : null;
+      if (!rec) return json({ error: "No such user." }, 404);
+      const password = tempPassword();
+      rec.salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+      rec.hash = await hashPassword(password, rec.salt);
+      rec.mustChange = true;
+      rec.sv += 1; // signs them out everywhere
+      await env.KV.put(`user:${name}`, JSON.stringify(rec));
+      return json({ name, password });
+    }
+    if (path === "users" && method === "DELETE") {
+      const name = String(url.searchParams.get("name") || "").toLowerCase();
+      if (!NAME.test(name) || !(await env.KV.get(`user:${name}`))) return json({ error: "No such user." }, 404);
+      await Promise.all(["user", "config", "setups", "views"].map((k) => env.KV.delete(`${k}:${name}`)));
+      ctx.waitUntil(sweep(env));
+      return json({ ok: true });
+    }
+    return json({ error: "Method not allowed." }, 405);
+  }
+
+  // ── page settings ─────────────────────────────────────────
+  if (path === "config") {
+    if (method === "GET") {
+      if (!(await exists(page))) return json({ error: "No such page." }, 404);
+      return json({ user: page, config: await env.KV.get(keyFor(env, "config", page), "json") });
+    }
+    if (method === "PUT") {
+      const fail = mayEdit();
+      if (fail) return fail;
+      if (!(await exists(page))) return json({ error: "No such page." }, 404);
+      const b = await body(MAX_CONFIG_BYTES);
+      if (b.tooBig) return json({ error: "Settings are too large (try a smaller picture)." }, 413);
+      if (b.bad || !b.value || typeof b.value !== "object" || Array.isArray(b.value)) return json({ error: "Invalid settings." }, 400);
+      await env.KV.put(keyFor(env, "config", page), JSON.stringify(b.value));
+      ctx.waitUntil(sweep(env));
+      return json({ ok: true });
+    }
+    return json({ error: "Method not allowed." }, 405);
+  }
+
+  // Saved setups: private to the page's owner, so they never travel to visitors.
+  if (path === "setups") {
+    const fail = mayEdit();
+    if (fail) return fail;
+    const key = keyFor(env, "setups", page);
+    if (method === "GET") return json({ setups: (await env.KV.get(key, "json")) || [] });
+    if (method === "PUT") {
+      const b = await body(MAX_SETUPS_BYTES);
+      if (b.tooBig) return json({ error: "Too many setups to store. Delete one first." }, 413);
+      if (b.bad || !Array.isArray(b.value)) return json({ error: "Invalid setups." }, 400);
+      await env.KV.put(key, JSON.stringify(b.value));
+      ctx.waitUntil(sweep(env));
+      return json({ ok: true });
+    }
+    return json({ error: "Method not allowed." }, 405);
+  }
+
+  if (Object.hasOwn(BLOBS, path)) {
+    const rule = BLOBS[path];
+    if (read) return serveBlob(request, env, path);
+    if (method === "PUT") {
+      const fail = signedIn();
+      if (fail) return fail;
+      const type = (request.headers.get("content-type") || "").split(";")[0].trim();
+      // No SVG: it can carry scripts, and these files are served from the site's own address.
+      if (!type.startsWith(rule.type) || type.includes("svg")) return json({ error: rule.wrong }, 415);
+      const bytes = await request.arrayBuffer();
+      if (bytes.byteLength === 0) return json({ error: "The file is empty." }, 400);
+      if (bytes.byteLength > rule.max) return json({ error: rule.big }, 413);
+      // Each upload gets its own version, so saved setups can keep pointing at older files,
+      // and browsers can cache a file forever yet see a new upload at once.
+      const v = Date.now().toString(36) + hex(crypto.getRandomValues(new Uint8Array(2)));
+      await env.KV.put(`${path}:${v}`, bytes, { metadata: { type, v, by: me.user } });
+      return json({ ok: true, src: `/api/${path}?v=${v}`, size: bytes.byteLength });
+    }
+    return json({ error: "Method not allowed." }, 405);
+  }
+
+  if (path === "lyrics") {
+    const fail = signedIn();
+    if (fail) return fail;
+    const q = url.searchParams;
+    return wordLyrics((q.get("title") || "").slice(0, 200), (q.get("artist") || "").slice(0, 200), Number(q.get("duration")) || 0);
+  }
+
+  return json({ error: "Not found." }, 404);
 }
 
-// Streams the uploaded song, honouring Range requests (Safari will not play audio without them).
-async function serveTrack(request, env) {
-  const { value, metadata } = await env.KV.getWithMetadata("track", "arrayBuffer");
-  if (!value) return json({ error: "No song uploaded." }, 404);
+// ── auth helpers ────────────────────────────────────────────
+const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const unhex = (s) => new Uint8Array((s.match(/../g) || []).map((b) => parseInt(b, 16)));
+const sameHex = (a, b) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1)); return d === 0; };
+const sha = async (text) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+// Hash both sides so the comparison takes the same time whatever was sent.
+const sameText = async (a, b) => sameHex(await sha(a), await sha(b));
+// Changes whenever the admin password does, which signs the admin out everywhere.
+const adminStamp = async (env) => (await sha(`stamp:${env.ADMIN_PASSWORD || ""}`)).slice(0, 16);
+
+async function hashPassword(password, saltHex) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: unhex(saltHex), iterations: 100_000 }, key, 256));
+}
+
+// A random 12-character password without look-alike characters (no 0/O, 1/l/I).
+function tempPassword() {
+  const abc = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  let out = "";
+  while (out.length < 12) {
+    for (const b of crypto.getRandomValues(new Uint8Array(24))) {
+      if (b < abc.length * 4 && out.length < 12) out += abc[b % abc.length]; // skip values that would skew the odds
+    }
+  }
+  return out;
+}
+
+// Who the request's login cookie belongs to, or null.
+async function session(request, env) {
+  const token = (/(?:^|;\s*)sid=([a-f0-9]{64})/.exec(request.headers.get("cookie") || "") || [])[1];
+  if (!token) return null;
+  const s = await env.KV.get(`session:${token}`, "json");
+  if (!s) return null;
+  if (s.user === adminName(env)) {
+    return env.ADMIN_PASSWORD && s.sv === (await adminStamp(env)) ? { token, user: s.user, admin: true, mustChange: false } : null;
+  }
+  const rec = await env.KV.get(`user:${s.user}`, "json");
+  if (!rec || rec.sv !== s.sv) return null; // deleted, or password changed since
+  return { token, user: s.user, admin: false, mustChange: !!rec.mustChange, rec };
+}
+
+// What the page needs to know about the logged-in user, including the picture for the corner.
+async function whoAmI(env, me) {
+  if (!me) return { user: null };
+  const cfg = (await env.KV.get(keyFor(env, "config", me.user), "json")) || {};
+  return {
+    user: me.user, admin: me.admin, mustChange: me.mustChange,
+    displayName: typeof cfg.displayName === "string" ? cfg.displayName : me.user,
+    avatar: typeof cfg.avatar === "string" ? cfg.avatar : null,
+  };
+}
+
+// Finds lyrics with a time for every word (from NetEase's public lyrics service) and returns
+// them as enhanced LRC: "[00:18.94] <00:18.94>We're <00:19.21>no <00:19.39>strangers".
+async function wordLyrics(title, artist, duration) {
+  if (!title.trim()) return json({ error: "Fill in the song title first." }, 400);
+  const ua = { "user-agent": "Mozilla/5.0", referer: "https://music.163.com/" };
+  const norm = (s) => String(s || "").toLowerCase().replace(/[(（\[].*?[)）\]]/g, "").replace(/[^\p{L}\p{N}]+/gu, "");
+  const bare = (v) => String(v || "").replace(/[(（\[].*?[)）\]]/g, " ").replace(/\s+/g, " ").trim();
+  // The version tag in a title, e.g. "live" from "Song (Live)": a different tag means a different recording.
+  const tag = (v) => norm((/[(（\[](.*?)[)）\]]/.exec(String(v || "")) || [])[1]);
+  const stamp = (ms) => `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${((ms % 60000) / 1000).toFixed(3).padStart(6, "0")}`;
+  const credit = /^\s*(作词|作曲|编曲|制作人|混音|母带|录音|监制|出品|发行|lyrics?(\s+by)?|composed(\s+by)?|composer|produced(\s+by)?|producer|written(\s+by)?|arranged(\s+by)?)\s*[:：]/i;
+  try {
+    const s = await fetch(`https://music.163.com/api/search/get?type=1&limit=10&s=${encodeURIComponent(`${bare(title)} ${artist}`.trim())}`, { headers: ua });
+    const songs = ((await s.json()).result || {}).songs || [];
+    const want = norm(title), who = norm(artist.split(",")[0]);
+    const ranked = songs.map((x) => {
+      const name = norm(x.name), by = norm((x.artists || []).map((a) => a.name).join(" "));
+      const gap = duration ? Math.abs((x.duration || 0) / 1000 - duration) : 0;
+      const score = (name === want ? 3 : name.includes(want) || want.includes(name) ? 1.5 : -5)
+        + (tag(x.name) === tag(title) ? 0.5 : tag(x.name) ? -2 : 0)
+        + (who ? (by.includes(who) ? 2 : -1) : 0) + (duration ? (gap < 3 ? 2 : gap < 8 ? 1 : -1) : 0);
+      return { x, score };
+    }).filter((r) => r.score >= 1.5).sort((a, b) => b.score - a.score).slice(0, 4);
+
+    let plain = null;
+    for (const { x } of ranked) {
+      const r = await fetch(`https://music.163.com/api/song/lyric/v1?id=${x.id}&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0`, { headers: ua });
+      const d = await r.json();
+      const found = { title: x.name, artist: (x.artists || []).map((a) => a.name).join(", ") };
+      const lines = [];
+      for (const row of String((d.yrc || {}).lyric || "").split("\n")) {
+        const m = /^\[(\d+),(\d+)\](.*)$/.exec(row);
+        if (!m) continue;
+        const parts = m[3].split(/\((\d+),(\d+),-?\d+\)/); // ["", start, length, text, start, length, text, …]
+        let text = "", out = "";
+        for (let i = 1; i + 2 < parts.length; i += 3) { text += parts[i + 2]; out += `<${stamp(+parts[i])}>${parts[i + 2]}`; }
+        if (text.trim() && !credit.test(text)) lines.push(`[${stamp(+m[1])}] ${out.trimEnd()}`);
+      }
+      if (lines.length > 3) return json({ ...found, words: true, lyrics: lines.join("\n") });
+      if (!plain) {
+        const lrc = String((d.lrc || {}).lyric || "").split("\n")
+          .filter((l) => /^\[\d+:\d+/.test(l) && !credit.test(l.replace(/\[[^\]]*\]/g, ""))).join("\n");
+        if (lrc.trim()) plain = { ...found, words: false, lyrics: lrc };
+      }
+    }
+    return plain ? json(plain) : json({ error: "No lyrics found for that song." }, 404);
+  } catch {
+    return json({ error: "The lyrics service could not be reached." }, 502);
+  }
+}
+
+// Deletes uploads that neither the live settings nor any saved setup still uses.
+// Files from the last day are kept, since they may be uploaded but not saved yet.
+async function sweep(env) {
+  try {
+    // Every user's settings and setups count as "in use".
+    let used = ((await env.KV.get("config")) || "") + ((await env.KV.get("setups")) || "");
+    for (const prefix of ["config:", "setups:"]) {
+      const { keys } = await env.KV.list({ prefix });
+      for (const k of keys) used += (await env.KV.get(k.name)) || "";
+    }
+    for (const kind of Object.keys(BLOBS)) {
+      const { keys } = await env.KV.list({ prefix: `${kind}:` });
+      for (const { name } of keys) {
+        const v = name.slice(kind.length + 1);
+        const age = Date.now() - parseInt(v.slice(0, 8), 36); // the version starts with its upload time
+        if (age > 86_400_000 && !used.includes(`/api/${kind}?v=${v}`)) await env.KV.delete(name);
+      }
+    }
+  } catch {}
+}
+
+// Streams an uploaded file, honouring Range requests (Safari will not play audio without them).
+async function serveBlob(request, env, kind) {
+  const v = new URL(request.url).searchParams.get("v") || "";
+  let found = /^[a-z0-9]{1,24}$/.test(v) ? await env.KV.getWithMetadata(`${kind}:${v}`, "arrayBuffer") : null;
+  // Songs uploaded before versions existed live under the plain "track" key.
+  if ((!found || !found.value) && kind === "track") found = await env.KV.getWithMetadata("track", "arrayBuffer");
+  const { value, metadata } = found || {};
+  if (!value) return json({ error: "No file uploaded." }, 404);
   const size = value.byteLength;
   const headers = {
-    "content-type": metadata?.type || "audio/mpeg",
+    "content-type": metadata?.type || (kind === "track" ? "audio/mpeg" : "application/octet-stream"),
     "accept-ranges": "bytes",
     "cache-control": "public, max-age=31536000, immutable",
     etag: `"${metadata?.v || size}"`,
@@ -112,24 +389,6 @@ async function serveTrack(request, env) {
   }
   headers["content-length"] = String(size);
   return new Response(request.method === "HEAD" ? null : value, { headers });
-}
-
-// Returns an error Response when the request is not authorised, otherwise null.
-async function denied(request, env) {
-  if (!env.ADMIN_PASSWORD) return json({ error: "ADMIN_PASSWORD is not set on the worker." }, 503);
-  const given = (request.headers.get("authorization") || "").replace(/^Bearer /, "");
-  // Hash both sides so the comparison takes the same time whatever was sent.
-  const enc = new TextEncoder();
-  const [a, b] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(env.ADMIN_PASSWORD)),
-    crypto.subtle.digest("SHA-256", enc.encode(given)),
-  ]);
-  const x = new Uint8Array(a), y = new Uint8Array(b);
-  let diff = 0;
-  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
-  if (diff === 0) return null;
-  await new Promise((r) => setTimeout(r, 600)); // slow down guessing
-  return json({ error: "Wrong password." }, 401);
 }
 
 function json(data, status = 200) {

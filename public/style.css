@@ -31,6 +31,8 @@ button { font: inherit; color: inherit; background: none; border: 0; }
 
 #bg, #fx, .grain, .scan { position: fixed; inset: 0; width: 100%; height: 100%; }
 #bg { z-index: 0; }
+/* optional picture behind the effect; oversized so a blur never shows its edges */
+#bgimg { position: fixed; inset: -40px; z-index: 0; background: #000 center / cover no-repeat; }
 #fx { z-index: 5; pointer-events: none; mix-blend-mode: screen; }
 .grain {
   z-index: 1; pointer-events: none; opacity: calc(.13 * var(--grain, 1));
@@ -275,40 +277,37 @@ body.playing #play .i-pause { display: block; }
 #viz { width: 80px; height: 36px; flex: none; }
 #vol { width: 62px; flex: none; }
 
-.player.sp { padding: 0; border: 0; background: none; }
-.player.sp > :not(#sp-embed) { display: none; }
-#sp-embed { flex: 1; min-width: 0; height: 80px; }
-#sp-embed iframe { display: block; border: 0; }
-
-/* ── lyrics ─────────────────────────────────── */
+/* ── lyrics: one big line at a time, built word by word ── */
 #stage { align-content: center; }
 #lyrics {
-  position: absolute; z-index: 2; right: calc(50% + 268px); top: 50%; translate: 0 -50%;
-  width: min(360px, calc(50vw - 296px)); height: min(440px, 72vh);
-  overflow: hidden; text-align: right; pointer-events: none;
-  opacity: 0; transition: opacity .7s ease .35s;
-  -webkit-mask-image: linear-gradient(transparent, #000 32%, #000 68%, transparent);
-  mask-image: linear-gradient(transparent, #000 32%, #000 68%, transparent);
+  position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; right: calc(50% + 230px);
+  display: grid; place-items: center; padding: 0 clamp(16px, 3vw, 56px);
+  pointer-events: none; opacity: 0; transition: opacity .7s ease .35s;
 }
 body.entered #lyrics { opacity: 1; }
-.ly-track { position: absolute; top: 50%; left: 0; right: 0; transition: transform .6s cubic-bezier(.2, .8, .2, 1); }
-.ly-track p {
-  font: 700 21px/1.25 "Space Grotesk", sans-serif; letter-spacing: -.01em;
-  padding: 9px 4px 9px 0; color: var(--text); overflow-wrap: anywhere;
-  transform: scale(.78); transform-origin: right center;
-  transition: opacity .5s, filter .5s, transform .5s cubic-bezier(.2, 1.5, .3, 1);
+.ly-line {
+  grid-area: 1 / 1; max-width: 12em; text-align: center; rotate: var(--tilt, 0deg);
+  font: 700 clamp(28px, 3.5vw, 56px)/1.14 "Space Grotesk", sans-serif; letter-spacing: -.02em;
+  transition: opacity .5s ease, transform .55s ease, filter .5s ease;
 }
-.ly-track p.on {
-  --p: 0;
-  transform: scale(calc(1 + var(--beat) * .04));
-  background: linear-gradient(90deg, var(--c3) calc(var(--p) * 112% - 12%), color-mix(in srgb, var(--c1) 80%, #fff) calc(var(--p) * 112%));
-  -webkit-background-clip: text; background-clip: text; color: transparent;
-  filter: drop-shadow(0 0 16px color-mix(in srgb, var(--c1) 80%, transparent));
+.ly-line.out { opacity: 0; transform: translateY(-46px) scale(.9); filter: blur(12px); }
+.ly-line.rest { opacity: 0; filter: blur(8px); }
+.ly-line span {
+  display: inline-block; color: var(--text);
+  opacity: 0; transform: translateY(.5em) scale(.55) rotate(var(--r, 0deg)); filter: blur(10px);
+  transition: opacity .25s, transform .45s cubic-bezier(.2, 1.8, .3, 1), filter .3s, color .45s, text-shadow .45s;
+}
+.ly-line span.in { opacity: .5; transform: none; filter: none; color: color-mix(in srgb, var(--c1) 35%, var(--text)); }
+.ly-line span.now {
+  opacity: 1; color: var(--c3);
+  transform: scale(calc(1.14 + var(--beat) * .08));
+  text-shadow: 0 0 22px var(--c1), 0 0 54px color-mix(in srgb, var(--c1) 65%, transparent);
 }
 @media (max-width: 1040px) {
-  #lyrics { position: relative; right: auto; top: auto; translate: none; width: min(460px, 100%); height: 132px; margin-top: 18px; text-align: center; }
-  .ly-track p { font-size: 17px; padding: 6px 0; transform-origin: center; }
+  #lyrics { position: relative; inset: auto; width: min(460px, 100%); min-height: 124px; margin-top: 18px; padding: 0; }
+  .ly-line { font-size: 26px; }
 }
+.sc-frame { position: fixed; left: 0; bottom: 0; width: 300px; height: 120px; border: 0; opacity: .01; z-index: -1; pointer-events: none; }
 
 body.no-scan .scan, body.no-grain .grain { display: none; }
 
@@ -329,17 +328,50 @@ input[type="range"]::-moz-range-track { height: 3px; background: linear-gradient
 input[type="range"]::-moz-range-thumb { width: 8px; height: 15px; border: 0; border-radius: 0; background: var(--c3); box-shadow: 0 0 10px var(--c1); }
 
 /* ── settings ───────────────────────────────── */
-#gear {
-  position: fixed; right: 14px; bottom: 14px; z-index: 8;
-  width: 38px; height: 38px; display: grid; place-items: center;
-  color: var(--dim); background: rgba(0, 0, 0, .55); border: 1px solid var(--line);
-  opacity: .45; transition: opacity .15s, color .15s, border-color .15s, transform .3s, box-shadow .15s;
+/* gear + admin buttons, bottom right: invisible until the pointer comes within 200px */
+#dock {
+  position: fixed; right: 14px; bottom: 14px; z-index: 8; width: 38px; height: 38px;
+  opacity: 0; pointer-events: none; transition: opacity .25s;
 }
+#dock.near, #dock:focus-within { opacity: 1; pointer-events: auto; }
+/* keeps the hover alive while the pointer travels up to the admin button */
+#dock::before { content: ""; position: absolute; inset: -54px -8px 0 -8px; pointer-events: none; }
+#dock:hover::before { pointer-events: auto; }
+#gear, #admin {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: var(--dim); background: rgba(0, 0, 0, .7); border: 1px solid var(--line);
+  transition: opacity .2s, color .15s, border-color .15s, transform .3s cubic-bezier(.2, 1.3, .3, 1), box-shadow .15s;
+}
+#gear { z-index: 1; opacity: .6; }
 #gear:hover, #gear:focus-visible { opacity: 1; color: var(--c1); border-color: var(--c1); transform: rotate(60deg); box-shadow: 0 0 18px -4px var(--c1); }
+/* the admin button waits behind the gear and slides up when the gear is hovered */
+#admin { z-index: 0; opacity: 0; }
+#dock:hover #admin, #dock:focus-within #admin { opacity: 1; transform: translateY(-46px); }
+#admin:hover, #admin:focus-visible { color: var(--c1); border-color: var(--c1); box-shadow: 0 0 18px -4px var(--c1); }
+@media (hover: none) { #dock { opacity: .4; pointer-events: auto; } #dock #admin { opacity: 1; transform: translateY(-46px); } }
+
+/* who is logged in, top right */
+#me {
+  position: fixed; top: 12px; right: 14px; z-index: 8; display: flex; align-items: center; gap: 10px;
+  padding: 4px 4px 4px 12px; background: rgba(0, 0, 0, .55); border: 1px solid var(--line);
+  font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; transition: border-color .15s, box-shadow .15s;
+  animation: fadeup .3s ease;
+}
+#me:hover { border-color: var(--c1); box-shadow: 0 0 18px -6px var(--c1); }
+#me-name { max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#me-pic {
+  width: 28px; height: 28px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  background: #111 center / cover no-repeat; box-shadow: 0 0 0 1px var(--c1), 0 0 12px -2px var(--c1); color: var(--c1);
+}
+.handout { display: grid; gap: 8px; padding: 10px; border: 1px dashed var(--c1); background: color-mix(in srgb, var(--c1) 7%, transparent); }
+.handout code { padding: 9px 10px; font: 800 14px var(--mono); letter-spacing: .08em; background: rgba(0, 0, 0, .5); border: 1px solid var(--line); user-select: all; overflow-wrap: anywhere; }
+.handout a, .pane a:not(.btn) { color: var(--c1); overflow-wrap: anywhere; }
+.setup-info a { color: inherit; }
+a.btn { text-align: center; }
 
 #panel {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 20;
-  width: min(440px, 100%);
+  width: min(480px, 100%);
   display: flex; flex-direction: column;
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--c1) 9%, transparent), transparent 180px),
@@ -468,6 +500,18 @@ input[type="range"]::-moz-range-thumb { width: 8px; height: 15px; border: 0; bor
 }
 .login .status-line { margin: 0; text-align: center; }
 .login .pair .btn { width: 100%; }
+
+/* saved setups */
+.setups { display: grid; gap: 6px; }
+.setup { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, .03); transition: border-color .12s; }
+.setup:hover { border-color: color-mix(in srgb, var(--c1) 60%, transparent); }
+.setup > i { width: 30px; height: 30px; flex: none; }
+.setup-info { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.setup-info b { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setup-info span { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setup-acts { display: flex; gap: 4px; flex: none; }
+.setup-acts .btn { padding: 7px 9px; letter-spacing: .06em; }
+.setup-acts .btn.icon { width: 30px; padding: 0; }
 
 @keyframes fadeup { from { opacity: 0; transform: translateY(6px); } }
 

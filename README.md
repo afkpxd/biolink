@@ -1,6 +1,6 @@
 # biolink
 
-A bio-link page that runs on a Cloudflare Worker: animated WebGL backgrounds, synthesised or uploaded music, and a password-protected settings panel that edits the page live.
+Bio-link pages that run on a Cloudflare Worker: animated WebGL backgrounds, synthesised, uploaded or SoundCloud music with synced lyrics, and a settings panel that edits the page live. One site holds many users, each with a page at `/username`.
 
 ## Run locally
 
@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:8787. The settings password for local runs comes from `.dev.vars`:
+Open http://localhost:8787. The admin password for local runs comes from `.dev.vars`:
 
 ```
 ADMIN_PASSWORD=your-local-password
@@ -23,11 +23,18 @@ npx wrangler secret put ADMIN_PASSWORD
 npm run deploy
 ```
 
-The KV namespace that stores settings, the view count and the uploaded song is created automatically on first deploy.
+The KV namespace that stores everything is created automatically on first deploy.
 
-## Editing the page
+## Users
 
-Click the gear in the bottom-right corner and enter the password. Changes preview instantly; **Save** makes them live for every visitor. Starting values live in `public/config.js`.
+- The **admin** is the username in `ADMIN_USER` (`wrangler.jsonc`), with the `ADMIN_PASSWORD` secret as the password. The admin's page is the one at `/`.
+- The admin creates other users from the shield button that slides up above the gear. Each new user gets a one-time password and chooses their own on first login. The admin can reset a lost password to a new one-time password, or delete a user.
+- A user can edit only their own page. The admin can edit any page by opening it and using the gear.
+- Logins last 30 days and are kept in a cookie.
 
-- `src/index.js` — the worker (static files, `/api/config`, `/api/track`, `/api/views`)
+## Editing a page
+
+Move the mouse to the bottom-right corner to reveal the gear, then log in. Changes preview instantly; **Save** makes them live for every visitor. The admin page's starting values live in `public/config.js`.
+
+- `src/index.js` — the worker (pages, accounts, settings, uploads, lyrics lookup)
 - `public/` — the page itself
