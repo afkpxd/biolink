@@ -35,13 +35,50 @@ export default {
     }
     // /<username> shows that user's page: the same page files, which then load that user's settings.
     const seg = url.pathname.slice(1).replace(/\/$/, "").toLowerCase();
-    if ((request.method === "GET" || request.method === "HEAD") && NAME.test(seg) && env.KV
-      && (seg === adminName(env) || await env.KV.get(`user:${seg}`))) {
-      return env.ASSETS.fetch(new Request(new URL("/", url), request));
+    if ((request.method === "GET" || request.method === "HEAD") && env.KV) {
+      if (seg === "") return servePage(request, env, url, adminName(env));
+      if (NAME.test(seg) && (seg === adminName(env) || await env.KV.get(`user:${seg}`))) return servePage(request, env, url, seg);
     }
     return env.ASSETS.fetch(request);
   },
 };
+
+// Sends the page with that user's own title, description and preview picture written into it.
+// Link previews (Discord, iMessage, …) read these tags without running the page's scripts.
+async function servePage(request, env, url, user) {
+  const res = await env.ASSETS.fetch(new Request(new URL("/", url), { method: request.method }));
+  if (!(res.headers.get("content-type") || "").includes("text/html")) return res;
+  const cfg = (await env.KV.get(keyFor(env, "config", user), "json")) || {};
+  const str = (v, d = "") => (typeof v === "string" && v.trim() ? v.trim() : d);
+  const handle = str(cfg.username, user), name = str(cfg.displayName, handle);
+  const bio = Array.isArray(cfg.bio) ? cfg.bio.filter((x) => typeof x === "string" && x.trim()).join(" · ") : "";
+  const desc = (bio || str(cfg.tagline) || `@${handle}'s page`).slice(0, 200);
+  const title = name.toLowerCase() === handle.toLowerCase() ? `@${handle}` : `${name} (@${handle})`;
+  const accent = Array.isArray(cfg.accent) && /^#[0-9a-f]{6}$/i.test(cfg.accent[0]) ? cfg.accent[0] : "#ff1a3c";
+  // Best picture first: the stored snapshot of the page, else the profile picture when it is a plain link.
+  const shot = await env.KV.get(`previewv:${user}`);
+  const avatar = str(cfg.avatar, user === adminName(env) ? "/avatar.webp" : "");
+  const image = shot ? `${url.origin}/api/preview?u=${user}&v=${shot}`
+    : avatar.startsWith("https://") || (avatar.startsWith("/") && !avatar.startsWith("//")) ? new URL(avatar, url.origin).href : "";
+  const set = (value) => ({ element(e) { if (value) e.setAttribute("content", value); else e.remove(); } });
+  const out = new HTMLRewriter()
+    .on("title", { element(e) { e.setInnerContent(title); } })
+    .on('meta[name="description"]', set(desc))
+    .on('meta[name="theme-color"]', set(accent)) // Discord colours the embed's edge with this
+    .on('meta[property="og:title"]', set(title))
+    .on('meta[property="og:description"]', set(desc))
+    .on('meta[property="og:url"]', set(`${url.origin}/${user === adminName(env) ? "" : user}`))
+    .on('meta[property="og:image"]', set(image))
+    .on('meta[property="og:image:width"]', set(shot ? "1200" : ""))
+    .on('meta[property="og:image:height"]', set(shot ? "630" : ""))
+    .on('meta[name="twitter:card"]', set(shot ? "summary_large_image" : "summary"))
+    .on('meta[name="twitter:image"]', set(image))
+    .transform(res);
+  // The file is shared by every user's page, so never let a cache hand one user's copy to another.
+  const headers = new Headers(out.headers);
+  headers.delete("etag"); headers.set("cache-control", "no-cache");
+  return new Response(out.body, { status: out.status, headers });
+}
 
 async function api(request, env, ctx, url) {
   const path = url.pathname.slice(5), method = request.method;
@@ -161,7 +198,7 @@ async function api(request, env, ctx, url) {
     if (path === "users" && method === "DELETE") {
       const name = String(url.searchParams.get("name") || "").toLowerCase();
       if (!NAME.test(name) || !(await env.KV.get(`user:${name}`))) return json({ error: "No such user." }, 404);
-      await Promise.all(["user", "config", "setups", "views"].map((k) => env.KV.delete(`${k}:${name}`)));
+      await Promise.all(["user", "config", "setups", "views", "preview", "previewv"].map((k) => env.KV.delete(`${k}:${name}`)));
       ctx.waitUntil(sweep(env));
       return json({ ok: true });
     }
@@ -201,6 +238,28 @@ async function api(request, env, ctx, url) {
       await env.KV.put(key, JSON.stringify(b.value));
       ctx.waitUntil(sweep(env));
       return json({ ok: true });
+    }
+    return json({ error: "Method not allowed." }, 405);
+  }
+
+  // A snapshot of the page, drawn by the owner's browser, used as the picture in link previews.
+  if (path === "preview") {
+    if (read) {
+      const { value, metadata } = await env.KV.getWithMetadata(`preview:${page}`, "arrayBuffer");
+      if (!value) return json({ error: "No preview yet." }, 404);
+      return new Response(method === "HEAD" ? null : value, { headers: { "content-type": metadata?.type || "image/jpeg", "cache-control": "public, max-age=86400" } });
+    }
+    if (method === "PUT") {
+      const fail = mayEdit();
+      if (fail) return fail;
+      const type = (request.headers.get("content-type") || "").split(";")[0].trim();
+      if (type !== "image/jpeg" && type !== "image/png") return json({ error: "That is not a picture." }, 415);
+      const bytes = await request.arrayBuffer();
+      if (bytes.byteLength === 0 || bytes.byteLength > 2 * 1024 * 1024) return json({ error: "Preview picture is too large." }, 413);
+      const v = Date.now().toString(36);
+      await env.KV.put(`preview:${page}`, bytes, { metadata: { type } });
+      await env.KV.put(`previewv:${page}`, v);
+      return json({ ok: true, v });
     }
     return json({ error: "Method not allowed." }, 405);
   }

@@ -409,7 +409,7 @@ return vec3(.004)+c1*(.05+.12*a)*K.x*exp(-d*d*5./(K.y*K.y))+c2*.03*K.z*fbm(uv*2.
   const bg = (() => {
     const cv = $("bg");
     const gl = cv.getContext("webgl", { antialias: false, powerPreference: "high-performance" });
-    if (!gl) { cv.style.background = "#050505"; return { set() {}, colors() {} }; }
+    if (!gl) { cv.style.background = "#050505"; return { set() {}, colors() {}, snap() {} }; }
     const head = `precision highp float;
 uniform vec2 r;uniform float t;uniform vec2 m;uniform float a;uniform vec3 c1,c2,c3;uniform float zm,br,vg,im;uniform vec4 K;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -465,7 +465,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       if (reduced) frame(performance.now());
     }
     let clock = 0, last = 0;
-    function frame(now) {
+    function frame(now, once) {
       // Our own clock, so the speed slider slows or stops time without a jump.
       clock += Math.min(100, now - last) / 1000 * tv("speed");
       last = now;
@@ -483,12 +483,20 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         gl.uniform1f(cur.u.im, imageOn() ? Math.max(0.2, Math.min(8, Number(P.bgImage.cover) || 2)) : 0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
-      if (!reduced) requestAnimationFrame(frame);
+      if (!reduced && once !== true) requestAnimationFrame(frame);
     }
     addEventListener("resize", resize);
     resize();
     if (!reduced) requestAnimationFrame(frame);
-    return { set, colors: sync };
+    // Copies the current frame onto a 2D canvas, cropped to fill w×h. The frame is redrawn first
+    // because a WebGL canvas can only be read straight after drawing.
+    function snap(to, w, h) {
+      if (!cur) return;
+      frame(performance.now(), true); // a full frame, so it works even if the page has been idle
+      const k = Math.max(w / cv.width, h / cv.height), dw = cv.width * k, dh = cv.height * k;
+      to.drawImage(cv, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    }
+    return { set, colors: sync, snap };
   })();
 
   // ── tilt + glare + sparks + embers ────────────────────────
@@ -1144,12 +1152,98 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (pic) av.style.backgroundImage = `url("${String(pic).replace(/["\\\n\r]/g, "")}")`;
     else av.textContent = name[0].toUpperCase();
   }
-  fetch("/api/me").then((r) => r.json()).then((d) => { if (d && d.user) { me = d; drawMe(); } }).catch(() => {});
+  fetch("/api/me").then((r) => r.json()).then(async (d) => {
+    if (!d || !d.user) return;
+    me = d; drawMe();
+    await remote; await sleep(2500); // let the saved settings and the background settle first
+    if (mayEdit() && (await fetch(`/api/preview${Q}`, { method: "HEAD" })).status === 404) savePreview();
+  }).catch(() => {});
   async function logout() {
     try { await api("/api/logout", "POST"); } catch {}
     me = { user: null }; setups = []; setupsLoaded = false;
     drawMe();
     panel.hidden = true;
+  }
+
+  // ── link preview: a picture of this page for Discord and other embeds ──
+  const loadImage = (src) => new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    if (/^https?:/i.test(src)) img.crossOrigin = "anonymous"; // without this a foreign picture would block saving the canvas
+    img.onload = () => resolve(img); img.onerror = () => resolve(null);
+    img.src = src;
+  });
+  async function makePreview() {
+    const W = 1200, H = 630, c = document.createElement("canvas"), x = c.getContext("2d");
+    c.width = W; c.height = H;
+    const cover = (img) => { const k = Math.max(W / img.width, H / img.height); x.drawImage(img, (W - img.width * k) / 2, (H - img.height * k) / 2, img.width * k, img.height * k); };
+    try { await Promise.all([document.fonts.load('700 76px "Space Grotesk"'), document.fonts.load('800 18px "JetBrains Mono"')]); } catch {}
+    x.fillStyle = "#050505"; x.fillRect(0, 0, W, H);
+    if (imageOn()) {
+      const pic = await loadImage(imageSrc());
+      if (pic) { const dim = Number(P.bgImage.dim); x.filter = `brightness(${Number.isFinite(dim) ? dim : 0.6})`; cover(pic); x.filter = "none"; }
+    }
+    bg.snap(x, W, H);
+    const [c1, c2, c3] = accent, sh = P.show;
+    // card
+    const cw = 560, ch = 430, cx = (W - cw) / 2, cy = (H - ch) / 2;
+    x.save(); x.shadowColor = c1; x.shadowBlur = 70; x.fillStyle = "rgba(6,6,8,.78)"; x.fillRect(cx, cy, cw, ch); x.restore();
+    const edge = x.createLinearGradient(cx, cy, cx + cw, cy + ch);
+    edge.addColorStop(0, c1); edge.addColorStop(0.5, "rgba(255,255,255,.08)"); edge.addColorStop(1, c2);
+    x.strokeStyle = edge; x.lineWidth = 2; x.strokeRect(cx, cy, cw, ch);
+    x.strokeStyle = c3; x.lineWidth = 3; // corner brackets
+    [[cx - 6, cy - 6, 1, 1], [cx + cw + 6, cy - 6, -1, 1], [cx - 6, cy + ch + 6, 1, -1], [cx + cw + 6, cy + ch + 6, -1, -1]]
+      .forEach(([px, py, dx, dy]) => { x.beginPath(); x.moveTo(px + 20 * dx, py); x.lineTo(px, py); x.lineTo(px, py + 20 * dy); x.stroke(); });
+    x.textBaseline = "middle";
+    if (sh.uid && P.uid) {
+      x.font = '800 15px "JetBrains Mono", monospace';
+      const t = `UID ${P.uid}`, tw = x.measureText(t).width + 16;
+      x.fillStyle = c1; x.fillRect(cx + 26, cy + 24, tw, 24);
+      x.fillStyle = "#000"; x.textAlign = "left"; x.fillText(t, cx + 34, cy + 37);
+    }
+    // picture
+    let top = cy + 70;
+    const name = P.displayName || P.username || "?";
+    if (sh.avatar) {
+      const r = 76, ax = W / 2, ay = top + r;
+      x.save(); x.shadowColor = c1; x.shadowBlur = 34; x.beginPath(); x.arc(ax, ay, r + 5, 0, 7);
+      const ring = x.createLinearGradient(ax - r, ay - r, ax + r, ay + r); ring.addColorStop(0, c1); ring.addColorStop(1, c2);
+      x.fillStyle = ring; x.fill(); x.restore();
+      x.save(); x.beginPath(); x.arc(ax, ay, r, 0, 7); x.clip();
+      x.fillStyle = "#0a0a0a"; x.fillRect(ax - r, ay - r, r * 2, r * 2);
+      const av = await loadImage(P.avatar);
+      if (av) { const k = Math.max((r * 2) / av.width, (r * 2) / av.height); x.drawImage(av, ax - (av.width * k) / 2, ay - (av.height * k) / 2, av.width * k, av.height * k); }
+      else { x.fillStyle = c1; x.font = '700 70px "Space Grotesk", sans-serif'; x.textAlign = "center"; x.fillText(name[0].toUpperCase(), ax, ay + 4); }
+      x.restore();
+      top = ay + r + 26;
+    } else top += 40;
+    // name, shrunk to fit
+    x.textAlign = "center";
+    let size = 76;
+    do { x.font = `700 ${size}px "Space Grotesk", sans-serif`; size -= 4; } while (x.measureText(name).width > cw - 60 && size > 28);
+    x.save(); x.shadowColor = c1; x.shadowBlur = 26; x.fillStyle = "#fff"; x.fillText(name, W / 2, top + 36); x.restore();
+    top += 86;
+    if (sh.handle && P.username) {
+      x.font = '800 18px "JetBrains Mono", monospace'; x.fillStyle = "rgba(242,242,242,.6)";
+      x.fillText([`@${P.username}`, P.tagline].filter(Boolean).join("  //  ").toUpperCase().slice(0, 44), W / 2, top);
+      top += 38;
+    }
+    const line = sh.bio ? (P.bio || []).find(Boolean) : "";
+    if (line) {
+      x.font = '400 19px "JetBrains Mono", monospace';
+      let t = line; while (x.measureText(`> ${t}`).width > cw - 60 && t.length > 4) t = `${t.slice(0, -2).trimEnd()}…`;
+      const tw = x.measureText(`> ${t}`).width;
+      x.textAlign = "left"; x.fillStyle = c1; x.fillText(">", W / 2 - tw / 2, top);
+      x.fillStyle = "#f2f2f2"; x.fillText(` ${t}`, W / 2 - tw / 2 + x.measureText(">").width, top);
+    }
+    return new Promise((resolve) => c.toBlob(resolve, "image/jpeg", 0.9));
+  }
+  // Best effort: a missing preview only means link embeds fall back to the profile picture.
+  async function savePreview() {
+    try {
+      const blob = await makePreview();
+      if (blob) await fetch(`/api/preview${Q}`, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: blob });
+    } catch (e) { console.warn("preview not saved", e); }
   }
 
   // ── settings panel ────────────────────────────────────────
@@ -1776,7 +1870,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       statusEl.textContent = "saving…"; statusEl.className = "status-line";
       try {
         const r = await api(`/api/config${Q}`, "PUT", P);
-        if (r.ok) { dirty = false; statusEl.textContent = "saved — live for everyone"; statusEl.className = "status-line good"; return; }
+        if (r.ok) { dirty = false; statusEl.textContent = "saved — live for everyone"; statusEl.className = "status-line good"; savePreview(); return; }
         statusEl.textContent = (await r.json().catch(() => ({}))).error || "Save failed.";
         if (r.status === 401) { me = { user: null }; drawMe(); }
       } catch { statusEl.textContent = "Network error."; }

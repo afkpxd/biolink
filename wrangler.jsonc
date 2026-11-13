@@ -5,7 +5,10 @@
   "compatibility_date": "2026-01-01",
   "assets": {
     "directory": "./public",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    // "/" is a real file, so by default it would skip the worker. The worker must see it
+    // to write the page owner's title and preview picture into the HTML.
+    "run_worker_first": ["/"]
   },
   // Stores the view count and the settings saved from the settings panel.
   // No id needed: wrangler creates the namespace on first deploy.
