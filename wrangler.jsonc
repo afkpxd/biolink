@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "biolink",
+  "main": "src/index.js",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  // Stores the view count and the settings saved from the settings panel.
+  // No id needed: wrangler creates the namespace on first deploy.
+  "kv_namespaces": [{ "binding": "KV" }]
+
+  // The settings password is a secret, not config:
+  //   npx wrangler secret put ADMIN_PASSWORD
+  // For local dev it is read from .dev.vars
+}
