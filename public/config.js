@@ -14,8 +14,13 @@ window.PROFILE = {
   timezone: "", // e.g. "Europe/London". Empty = visitor's local time.
 
   accent: ["#ff1a3c", "#ff6a00", "#ffffff"], // main, secondary, highlight
-  background: "veins", // veins | nebula | warp | grid | rain | aurora | void
+  // veins | nebula | warp | grid | rain | aurora | liquid | tunnel | stars | hive | waves | inferno | blobs | void
+  background: "veins",
   fx: { scan: true, grain: true, embers: true, tilt: true },
+  // Background tuning. 1 = normal; blur is in pixels.
+  tune: { speed: 1, bright: 1, zoom: 1, react: 1, mouse: 1, vignette: 0.7, blur: 0 },
+  // Strength of the overlays and card effects. 1 = normal, 0 = none.
+  amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1 },
 
   // Which cards are visible.
   show: {

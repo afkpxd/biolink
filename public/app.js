@@ -12,6 +12,8 @@
     username: "", displayName: "", uid: "", avatar: "", tagline: "", bio: [], location: "", timezone: "",
     accent: ["#ff1a3c", "#ff6a00", "#ffffff"], background: "veins",
     fx: { scan: true, grain: true, embers: true, tilt: true },
+    tune: { speed: 1, bright: 1, zoom: 1, react: 1, mouse: 1, vignette: 0.7, blur: 0 },
+    amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1 },
     show: { uid: true, clock: true, avatar: true, handle: true, bio: true, badges: true, socials: true, links: true, player: true, views: true, presence: true, boot: true },
     badges: [], socials: [], links: [], discordId: "",
     music: { track: "phonk", title: "", artist: "", src: "" },
@@ -33,6 +35,11 @@
   let accent = P.accent;
   let level = 0; // smoothed bass hit level 0..1, shared by shader + CSS
   let viewCount = null;
+  // A saved slider value, kept inside sane bounds whatever the stored settings say.
+  const amount = (key, k, max = 5) => {
+    const v = Number((P[key] || {})[k]);
+    return Number.isFinite(v) ? Math.min(max, Math.max(0, v)) : DEFAULTS[key][k];
+  };
 
   const el = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -279,7 +286,7 @@ float st=hash(floor(gl_FragCoord.xy/2.));
 col+=step(.998,st)*(.4+.6*sin(t*2.+st*80.))*.8*smoothstep(.27,.4,rr);}
 return col;}` },
     rain: { label: "Digital rain", src: `vec3 scene(vec2 uv){
-vec2 p=gl_FragCoord.xy/r.y;float cols=46.;
+vec2 p=uv+vec2(r.x/r.y,1.)*.5;float cols=46.;
 float cx=floor(p.x*cols);float h=hash(vec2(cx,3.));
 float sp=.18+h*.55;
 float ph=fract(p.y*.75+t*sp*(1.+a*.5)+h*17.);
@@ -298,24 +305,97 @@ float glow=(.004+.012*a)/(abs(y)+.006);
 float curtain=smoothstep(.45,0.,y)*step(0.,y)*.18*(.6+.4*sin(uv.x*40.+fi*5.+t));
 col+=mix(c1,c2,fi/5.)*(glow+curtain);}
 float st=hash(floor(gl_FragCoord.xy/2.));
-return col+step(.9985,st)*.6;}` },
+return col+step(.9985,st)*(.35+.45*sin(t*1.5+st*70.))*smoothstep(-.1,.3,uv.y);}` },
+    liquid: { label: "Liquid", src: `vec3 scene(vec2 uv){
+vec2 p=uv*3.+(m-.5);float tt=t*.4;
+for(int i=1;i<5;i++){float fi=float(i);
+p.x+=.6/fi*sin(fi*p.y+tt+.3*fi)+.5;
+p.y+=.6/fi*cos(fi*p.x+tt*1.1+.7*fi)-.3;}
+float k=.5+.5*sin(p.x+p.y);
+vec3 col=mix(c1,c2,k)*(.1+.5*pow(k,3.))*(.6+a);
+return col+c3*pow(abs(sin((p.x-p.y)*1.5)),40.)*.22*(.4+a);}` },
+    tunnel: { label: "Tunnel", src: `vec3 scene(vec2 uv){
+vec2 u=uv-(m-.5)*.3;float rad=length(u)+1e-4,ang=atan(u.y,u.x);
+float z=.35/rad+t*(.6+a*.5);
+vec2 f=abs(fract(vec2(ang/6.2832*12.,z*2.))-.5);
+float line=1.-smoothstep(0.,.05,min(f.x,f.y));
+float fade=smoothstep(.02,.55,rad);
+vec3 col=c1*line*fade*(.5+1.5*a);
+col+=c2*pow(.5+.5*sin(z*2.-t*3.),20.)*fade*.35;
+col+=mix(c1,c2,.5)*.05*fade;
+return col+c3*exp(-rad*rad*90.)*(.25+.6*a);}` },
+    stars: { label: "Starfield", src: `vec3 scene(vec2 uv){
+vec3 col=vec3(.004,.004,.012)+c1*.06*fbm(uv*2.+t*.02)+c2*.04*fbm(uv*1.3-t*.015+7.);
+for(int i=0;i<4;i++){float fi=float(i);float sc=7.+fi*8.;
+vec2 p=uv*sc+vec2(t*(.12+fi*.07),fi*11.)+(m-.5)*(1.+fi);
+vec2 id=floor(p),f=fract(p)-.5;
+float h=hash(id+fi*17.);
+vec2 o=vec2(hash(id+3.1),hash(id+7.7))-.5;
+float d=length(f-o*.6);
+float tw=.55+.45*sin(t*(1.+h*3.)+h*50.);
+col+=mix(c3,mix(c1,c2,h),.45)*step(.55,h)*tw*(.0025+.004*a)/(d*d+.0025)*smoothstep(.45,.15,d)*(.9-fi*.15);}
+return col;}` },
+    hive: { label: "Hive", src: `vec4 hx(vec2 p){vec2 s=vec2(1.,1.732);
+vec2 g1=mod(p,s)-s*.5,g2=mod(p-s*.5,s)-s*.5;
+vec2 g=dot(g1,g1)<dot(g2,g2)?g1:g2;return vec4(g,p-g);}
+vec3 scene(vec2 uv){
+vec2 p=uv*7.+(m-.5);vec4 h=hx(p);vec2 g=abs(h.xy);
+float d=max(dot(g,vec2(.5,.866)),g.x);
+vec2 cid=floor(vec2(h.z*2.,h.w/.866)+.5);
+float id=hash(cid);
+float pulse=pow(.5+.5*sin(t*(.6+id*1.5)+id*40.+length(h.zw)*.7-t),6.);
+float edge=smoothstep(.43,.5,d);
+vec3 col=c1*edge*(.14+.6*a)+mix(c1,c2,id)*pulse*smoothstep(.47,.1,d)*(.2+.5*a);
+return col+c3*edge*pulse*.25+vec3(.004);}` },
+    waves: { label: "Waves", src: `vec3 scene(vec2 uv){
+vec3 col=vec3(.004);
+for(int i=0;i<14;i++){float fi=float(i);
+float y0=-.5+fi*.077+(m.y-.5)*.02*fi;
+float amp=.03+.06*noise(vec2(fi*1.7,t*.2))+.05*a;
+float y=y0+amp*sin(uv.x*(3.+fi*.4)+t*(.5+fi*.05)+fi+(m.x-.5)*2.)*(.4+noise(vec2(uv.x*2.+fi*3.,t*.15)));
+float d=abs(uv.y-y);
+col+=mix(c1,c2,fi/13.)*(.0016+.002*a)/(d+.002)*.6;
+col+=mix(c1,c2,fi/13.)*.012*smoothstep(.08,0.,uv.y-y)*step(y,uv.y);}
+return col;}` },
+    inferno: { label: "Inferno", src: `vec3 scene(vec2 uv){
+vec2 p=vec2(uv.x*2.2+(m.x-.5)*.3,uv.y*1.6-t*.7);
+float n=fbm(p+fbm(p*1.7+t*.2));
+float h=uv.y+.5;
+float f=smoothstep(0.,1.,n*1.5-h*(1.25-.5*a));
+vec3 col=c1*f*1.1+c2*pow(f,2.5)*1.2+c3*pow(f,6.)*.8;
+float sp=hash(floor(vec2(uv.x*60.,(uv.y-t*.35)*60.)));
+col+=c2*step(.996,sp)*smoothstep(.6,-.2,uv.y)*.9;
+return col*.8+vec3(.004);}` },
+    blobs: { label: "Lava lamp", src: `vec3 scene(vec2 uv){
+float f=0.;
+for(int i=0;i<7;i++){float fi=float(i);
+vec2 c=vec2(sin(t*(.2+fi*.05)+fi*2.4)*.75,cos(t*(.17+fi*.04)+fi*1.3)*.42)+(m-.5)*.15;
+float rr=.09+.03*sin(fi*3.)+.03*a;
+f+=rr*rr/dot(uv-c,uv-c);}
+f=min(f,3.);
+float e=smoothstep(.9,1.1,f);
+vec3 col=mix(c1,c2,clamp(uv.y+.5,0.,1.))*e*.45;
+col+=c3*smoothstep(.12,0.,abs(f-1.))*.45*(.5+a);
+return col+c1*.05*f+vec3(.004);}` },
     void: { label: "Void (off)", src: `vec3 scene(vec2 uv){
 float d=length(uv-(m-.5)*vec2(r.x/r.y,1.));
-return vec3(.004)+c1*(.05+.12*a)*exp(-d*d*5.);}` },
+return vec3(.004)+c1*(.05+.12*a)*exp(-d*d*5.)+c2*.03*fbm(uv*2.+t*.05);}` },
   };
   const bg = (() => {
     const cv = $("bg");
     const gl = cv.getContext("webgl", { antialias: false, powerPreference: "high-performance" });
     if (!gl) { cv.style.background = "#050505"; return { set() {}, colors() {} }; }
     const head = `precision highp float;
-uniform vec2 r;uniform float t;uniform vec2 m;uniform float a;uniform vec3 c1,c2,c3;
+uniform vec2 r;uniform float t;uniform vec2 m;uniform float a;uniform vec3 c1,c2,c3;uniform float zm,br,vg;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
 return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
 float fbm(vec2 p){float v=0.,s=.5;for(int i=0;i<5;i++){v+=s*noise(p);p=p*2.02+vec2(1.7,9.2);s*=.5;}return v;}
 `;
     const tail = `
-void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot(uv,uv);gl_FragColor=vec4(col,1.);}`;
+void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=max(scene(uv/zm),0.)*br;
+col=col*1.15/(1.+.25*col);col*=max(0.,1.-vg*dot(uv,uv));
+col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;gl_FragColor=vec4(col,1.);}`; // soft highlights + dither against banding
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const vsh = sh(gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}");
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -349,7 +429,7 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
         gl.linkProgram(pr);
         if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.warn(name, gl.getProgramInfoLog(pr)); return; }
         const u = {};
-        ["r", "t", "m", "a", "c1", "c2", "c3"].forEach((n) => (u[n] = gl.getUniformLocation(pr, n)));
+        ["r", "t", "m", "a", "c1", "c2", "c3", "zm", "br", "vg"].forEach((n) => (u[n] = gl.getUniformLocation(pr, n)));
         cache[name] = { pr, u };
       }
       cur = cache[name]; curName = name;
@@ -357,13 +437,21 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
       sync();
       if (reduced) frame(performance.now());
     }
+    let clock = 0, last = 0;
     function frame(now) {
+      // Our own clock, so the speed slider slows or stops time without a jump.
+      clock += Math.min(100, now - last) / 1000 * amount("tune", "speed");
+      last = now;
       if (cur) {
+        const pull = amount("tune", "mouse");
         mouse.sx += (mouse.x - mouse.sx) * 0.05;
         mouse.sy += (mouse.y - mouse.sy) * 0.05;
-        gl.uniform1f(cur.u.t, now / 1000);
-        gl.uniform2f(cur.u.m, mouse.sx, 1 - mouse.sy);
-        gl.uniform1f(cur.u.a, level);
+        gl.uniform1f(cur.u.t, clock);
+        gl.uniform2f(cur.u.m, 0.5 + (mouse.sx - 0.5) * pull, 0.5 + (0.5 - mouse.sy) * pull);
+        gl.uniform1f(cur.u.a, level * amount("tune", "react"));
+        gl.uniform1f(cur.u.zm, Math.max(0.2, amount("tune", "zoom")));
+        gl.uniform1f(cur.u.br, amount("tune", "bright"));
+        gl.uniform1f(cur.u.vg, amount("tune", "vignette"));
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       if (!reduced) requestAnimationFrame(frame);
@@ -389,8 +477,9 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
     if (P.fx.tilt) {
       const dx = (e.clientX - (b.left + b.width / 2)) / innerWidth;
       const dy = (e.clientY - (b.top + b.height / 2)) / innerHeight;
-      root.style.setProperty("--ry", `${dx * 20}deg`);
-      root.style.setProperty("--rx", `${-dy * 18}deg`);
+      const k = amount("amt", "tilt");
+      root.style.setProperty("--ry", `${dx * 20 * k}deg`);
+      root.style.setProperty("--rx", `${-dy * 18 * k}deg`);
     }
     root.style.setProperty("--mx", `${((e.clientX - b.left) / b.width) * 100}%`);
     root.style.setProperty("--my", `${((e.clientY - b.top) / b.height) * 100}%`);
@@ -409,7 +498,9 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
   (function drawFx() {
     fxc.clearRect(0, 0, fx.width, fx.height);
     // embers drift up from the bottom, thicker on the beat
-    if (!reduced && P.fx.embers && parts.length < 220 && Math.random() < 0.18 + level * 0.6) {
+    const emb = amount("amt", "embers");
+    const want = (0.18 + level * 0.6) * emb;
+    for (let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0); n > 0 && !reduced && P.fx.embers && parts.length < 220 * Math.max(1, emb); n--) {
       parts.push({ x: Math.random() * fx.width, y: fx.height + 6, vx: (Math.random() - 0.5) * 0.6, vy: -(0.6 + Math.random() * 1.8),
         g: 0, drag: 1, life: 1, decay: 0.003 + Math.random() * 0.004, c: accent[(Math.random() * 2) | 0], s: 0.8 + Math.random() * 1.6, ember: true });
     }
@@ -718,6 +809,20 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
     "Gold": ["#fbbf24", "#f97316", "#fff7e0"],
     "Sakura": ["#fb7185", "#c084fc", "#ffffff"],
     "Mono": ["#ffffff", "#9ca3af", "#ffffff"],
+    "Cyber": ["#ff2bd6", "#00e5ff", "#ffffff"],
+    "Sunset": ["#ff5e62", "#ffb347", "#fff1d6"],
+    "Ocean": ["#0ea5e9", "#14b8a6", "#e0f7ff"],
+    "Emerald": ["#10b981", "#a3e635", "#ecfdf5"],
+    "Royal": ["#7c3aed", "#fbbf24", "#f5f3ff"],
+    "Lava": ["#ff3d00", "#ffd000", "#fff3c4"],
+    "Bubblegum": ["#ff6ec7", "#7df9ff", "#fff0fa"],
+    "Midnight": ["#3b5bff", "#9d4edd", "#dbe4ff"],
+    "Peach": ["#ff9a76", "#ffd3b6", "#fffaf5"],
+    "Mint": ["#5eead4", "#86efac", "#f0fdfa"],
+    "Crimson": ["#dc143c", "#7a0019", "#ffd6dd"],
+    "Vapor": ["#c77dff", "#ff8fab", "#caffff"],
+    "Hazard": ["#facc15", "#ef4444", "#ffffff"],
+    "Ghost": ["#cbd5e1", "#64748b", "#ffffff"],
   };
   function applyTheme() {
     const ok = (c, d) => (/^#[0-9a-f]{6}$/i.test(c) ? c : d);
@@ -735,6 +840,11 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
     document.body.classList.toggle("no-scan", !P.fx.scan);
     document.body.classList.toggle("no-grain", !P.fx.grain);
     if (!P.fx.tilt) flat();
+    root.style.setProperty("--scan", amount("amt", "scan"));
+    root.style.setProperty("--grain", amount("amt", "grain"));
+    root.style.setProperty("--glow", amount("amt", "glow"));
+    const blur = amount("tune", "blur", 40);
+    $("bg").style.filter = blur ? `blur(${blur}px)` : "";
     render();
     syncMusic();
   }
@@ -820,6 +930,45 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
     });
     return box;
   };
+  const group = (label, ...kids) => {
+    const d = el("div", "f");
+    d.append(el("span", "", label), ...kids.map((k) => k.box || k));
+    return d;
+  };
+  const pair = (...kids) => { const d = el("div", "pair"); d.append(...kids); return d; };
+  // A themed button standing in for the browser's own file picker.
+  const upload = (label, accept, onFile) => {
+    const box = el("div", "upload"), input = el("input"), b = el("button", "btn up", `↑ ${label}`), note = el("span", "upload-note");
+    input.type = "file"; input.accept = accept; input.hidden = true;
+    b.type = "button";
+    b.addEventListener("click", () => input.click());
+    input.addEventListener("change", () => { const f = input.files[0]; input.value = ""; if (f) onFile(f, note); });
+    box.append(input, b, note);
+    return { box, note };
+  };
+  const slider = (label, get, set, min, max, step = 0.05, unit = "×") => {
+    const l = el("label", "sl"), i = el("input"), out = el("output");
+    i.type = "range"; i.min = min; i.max = max; i.step = step; i.value = get();
+    const show = () => (out.textContent = `${(+i.value).toFixed(step < 1 ? 2 : 0)}${unit}`);
+    i.addEventListener("input", () => { set(+i.value); show(); changed(); });
+    show();
+    l.append(el("span", "", label), i, out);
+    return l;
+  };
+  const tiles = (opts, get, set) => {
+    const box = el("div", "tiles");
+    box.mark = () => { const v = get(); [...box.children].forEach((c, i) => c.setAttribute("aria-pressed", String(opts[i][0] === v))); };
+    opts.forEach(([value, label, sw]) => {
+      const b = el("button", "tile");
+      b.type = "button";
+      const prev = el("i"); if (sw) prev.style.background = sw;
+      b.append(prev, el("span", "", label));
+      b.addEventListener("click", () => { set(value); changed(); box.mark(); });
+      box.append(b);
+    });
+    box.mark();
+    return box;
+  };
   const section = (title, ...kids) => {
     const s = el("section", "sec");
     s.append(el("h3", "", title), ...kids);
@@ -838,7 +987,8 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
     const msg = el("p", "status-line");
     const close = el("button", "btn", "Close"); close.type = "button";
     close.addEventListener("click", () => (panel.hidden = true));
-    form.append(el("h2", "", "Settings"), el("p", "muted", "Enter the password to edit this page."), input, go, close, msg);
+    const lock = el("div", "lock", "🔒"); lock.setAttribute("aria-hidden", "true");
+    form.append(lock, el("h2", "", "Settings"), el("p", "muted", "Enter the password to edit this page."), input, pair(go, close), msg);
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       msg.textContent = "checking…"; msg.className = "status-line";
@@ -855,19 +1005,38 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
     input.focus();
   }
 
+  const TABS = [["profile", "Profile"], ["cards", "Cards"], ["theme", "Theme"], ["bg", "Background"], ["music", "Music"], ["links", "Links"]];
+  let activeTab = "profile";
+  // Small CSS sketches of each background, drawn in the current colours.
+  const dark = "#050505";
+  const SW = {
+    veins: `repeating-linear-gradient(115deg,transparent 0 7px,var(--c1) 7px 8px),${dark}`,
+    nebula: `radial-gradient(circle at 30% 40%,var(--c1),transparent 60%),radial-gradient(circle at 75% 60%,var(--c2),transparent 55%),#07070f`,
+    warp: `repeating-conic-gradient(from 0deg at 50% 50%,var(--c1) 0 2deg,transparent 2deg 14deg),${dark}`,
+    grid: `repeating-linear-gradient(90deg,var(--c1) 0 1px,transparent 1px 9px),repeating-linear-gradient(0deg,var(--c1) 0 1px,transparent 1px 6px),${dark}`,
+    rain: `linear-gradient(${dark},transparent),repeating-linear-gradient(90deg,transparent 0 5px,var(--c1) 5px 6px),${dark}`,
+    aurora: `linear-gradient(180deg,transparent 20%,var(--c1) 45%,var(--c2) 60%,transparent 85%),${dark}`,
+    liquid: `linear-gradient(120deg,var(--c1),var(--c2),var(--c1))`,
+    tunnel: `repeating-radial-gradient(circle,transparent 0 5px,var(--c1) 5px 6px),${dark}`,
+    stars: `radial-gradient(circle at 20% 30%,var(--c3) 0 1px,transparent 1.5px),radial-gradient(circle at 70% 60%,var(--c1) 0 1px,transparent 1.5px),radial-gradient(circle at 45% 80%,var(--c3) 0 1px,transparent 1.5px),radial-gradient(circle at 85% 20%,var(--c2) 0 1px,transparent 1.5px),#05050c`,
+    hive: `repeating-linear-gradient(60deg,transparent 0 6px,var(--c1) 6px 7px),repeating-linear-gradient(-60deg,transparent 0 6px,var(--c1) 6px 7px),${dark}`,
+    waves: `repeating-linear-gradient(0deg,transparent 0 4px,var(--c1) 4px 5px),${dark}`,
+    inferno: `linear-gradient(0deg,var(--c3),var(--c2) 25%,var(--c1) 55%,${dark} 90%)`,
+    blobs: `radial-gradient(circle at 30% 50%,var(--c1) 0 22%,transparent 24%),radial-gradient(circle at 68% 45%,var(--c2) 0 16%,transparent 18%),${dark}`,
+    void: `radial-gradient(circle,color-mix(in srgb,var(--c1) 35%,transparent),transparent 70%),${dark}`,
+  };
+
   function buildSettings() {
     panel.replaceChildren();
     const headRow = el("div", "panel-head");
-    const close = el("button", "btn", "Close"); close.type = "button";
+    const close = el("button", "btn icon", "✕"); close.type = "button";
+    close.setAttribute("aria-label", "Close settings");
     close.addEventListener("click", () => (panel.hidden = true));
     headRow.append(el("h2", "", "Settings"), close);
 
     // profile
     const avatarUrl = text(() => (String(P.avatar).startsWith("data:") ? "" : P.avatar), (v) => (P.avatar = v), "image URL, or upload below");
-    const file = el("input"); file.type = "file"; file.accept = "image/*";
-    file.addEventListener("change", async () => {
-      const f = file.files[0];
-      if (!f) return;
+    const pic = upload("Upload picture", "image/*", async (f, note) => {
       try {
         // shrink to a 256px square so it fits comfortably in saved settings
         const bmp = await createImageBitmap(f);
@@ -876,20 +1045,20 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
         c.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
         P.avatar = c.toDataURL("image/webp", 0.85);
         avatarUrl.value = "";
+        note.textContent = f.name;
         changed();
-      } catch { statusEl.textContent = "Could not read that image."; statusEl.className = "status-line bad"; }
+      } catch { note.textContent = "Could not read that image."; }
     });
-    const profile = section("Profile",
-      row("Name", text(() => P.displayName, (v) => (P.displayName = v))),
-      row("Username", text(() => P.username, (v) => (P.username = v.replace(/^@/, "")))),
+    const profile = [
+      pair(row("Name", text(() => P.displayName, (v) => (P.displayName = v))),
+        row("Username", text(() => P.username, (v) => (P.username = v.replace(/^@/, ""))))),
       row("Tagline", text(() => P.tagline, (v) => (P.tagline = v), "shown after your @handle")),
-      row("UID tag", text(() => P.uid, (v) => (P.uid = v))),
-      row("Location", text(() => P.location, (v) => (P.location = v))),
-      row("Picture", avatarUrl),
-      row("Upload picture", file),
+      pair(row("UID tag", text(() => P.uid, (v) => (P.uid = v))),
+        row("Location", text(() => P.location, (v) => (P.location = v)))),
+      group("Picture", avatarUrl, pic),
       row("Bio lines", area(() => (P.bio || []).join("\n"), (v) => (P.bio = lines(v)), "one line per row, typed out in turn")),
       row("Discord ID", text(() => P.discordId, (v) => { P.discordId = v.trim(); loadPresence(); }, "for live presence"), "Needs your account in discord.gg/lanyard"),
-    );
+    ];
 
     // cards
     const cardNames = [["uid", "UID tag"], ["views", "View count"], ["clock", "Location + clock"], ["avatar", "Picture"], ["handle", "@handle line"],
@@ -897,45 +1066,52 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
       ["player", "Music player"], ["boot", "Terminal intro"]];
     const grid = el("div", "toggles");
     cardNames.forEach(([k, label]) => grid.append(toggle(label, () => P.show[k], (v) => (P.show[k] = v))));
-    const cards = section("Cards shown", grid);
+    const cards = [el("p", "muted", "Switch off anything you don't want on the page."), grid];
 
     // theme
+    const same = (c) => c.every((x, i) => x.toLowerCase() === accent[i].toLowerCase());
+    const pickerEls = [];
+    const presets = tiles(
+      Object.entries(THEMES).map(([name, c]) => [name, name, `linear-gradient(90deg, ${c[0]} 0 45%, ${c[1]} 45% 85%, ${c[2]} 85%)`]),
+      () => (Object.entries(THEMES).find(([, c]) => same(c)) || [])[0],
+      (name) => { P.accent = THEMES[name].slice(); pickerEls.forEach((p, i) => (p.value = P.accent[i])); },
+    );
     const pickers = el("div", "pickers");
-    const pickerEls = [0, 1, 2].map((i) => {
+    ["Main", "Secondary", "Highlight"].forEach((label, i) => {
       const c = el("input"); c.type = "color"; c.value = accent[i];
-      c.setAttribute("aria-label", ["Main colour", "Secondary colour", "Highlight colour"][i]);
-      c.addEventListener("input", () => { P.accent = accent.slice(); P.accent[i] = c.value; changed(); });
-      pickers.append(c);
-      return c;
+      c.addEventListener("input", () => { P.accent = accent.slice(); P.accent[i] = c.value; changed(); presets.mark(); });
+      const l = el("label", "pick"); l.append(c, el("span", "", label));
+      pickers.append(l);
+      pickerEls.push(c);
     });
-    const presets = el("div", "chips");
-    Object.entries(THEMES).forEach(([name, colors]) => {
-      const b = el("button", "chip swatch", name); b.type = "button";
-      b.style.setProperty("--sw", `linear-gradient(90deg, ${colors[0]}, ${colors[1]})`);
-      b.addEventListener("click", () => { P.accent = colors.slice(); pickerEls.forEach((p, i) => (p.value = colors[i])); changed(); });
-      presets.append(b);
-    });
-    const theme = section("Colour theme", presets, row("Custom colours", pickers, "main, secondary, highlight"));
+    const theme = [section("Presets", presets), section("Custom colours", pickers)];
 
     // background
     const fxGrid = el("div", "toggles");
     [["scan", "Scanlines"], ["grain", "Film grain"], ["embers", "Floating embers"], ["tilt", "3D card tilt"]]
       .forEach(([k, label]) => fxGrid.append(toggle(label, () => P.fx[k], (v) => (P.fx[k] = v))));
-    const background = section("Background",
-      choices(Object.entries(SCENES).map(([k, s]) => [k, s.label]), () => P.background, (v) => (P.background = v)),
-      fxGrid,
-    );
+    const sliders = (key, defs) => {
+      const box = el("div", "sliders");
+      defs.forEach(([k, label, min, max, step, unit]) =>
+        box.append(slider(label, () => P[key][k], (v) => (P[key][k] = v), min, max, step, unit)));
+      return box;
+    };
+    const resetTune = el("button", "btn", "Reset sliders"); resetTune.type = "button";
+    resetTune.addEventListener("click", () => { P.tune = clone(DEFAULTS.tune); P.amt = clone(DEFAULTS.amt); buildSettings(); changed(); });
+    const background = [
+      section("Effect", tiles(Object.entries(SCENES).map(([k, s]) => [k, s.label, SW[k]]), () => P.background, (v) => (P.background = v))),
+      section("Tuning", sliders("tune", [["speed", "Speed", 0, 3], ["bright", "Brightness", 0.2, 2], ["zoom", "Zoom", 0.4, 2.5],
+        ["react", "Beat reaction", 0, 3], ["mouse", "Mouse pull", 0, 3], ["vignette", "Edge darkening", 0, 1.5], ["blur", "Blur", 0, 20, 1, "px"]])),
+      section("Overlays", fxGrid, sliders("amt", [["scan", "Scanline strength", 0, 3], ["grain", "Grain strength", 0, 3],
+        ["embers", "Ember amount", 0, 3], ["tilt", "Tilt strength", 0, 2], ["glow", "Card glow", 0, 2.5]]), resetTune),
+    ];
 
     // music
     const custom = el("div", "sub");
-    const song = el("input"); song.type = "file"; song.accept = "audio/*";
-    const songMsg = el("small", "", P.music.src ? "A song is uploaded. Choose a file to replace it." : "No song uploaded yet.");
     const titleIn = text(() => P.music.title, (v) => (P.music.title = v));
-    song.addEventListener("change", async () => {
-      const f = song.files[0];
-      if (!f) return;
-      if (f.size > 20 * 1024 * 1024) { songMsg.textContent = "Too large — the limit is 20 MB."; return; }
-      songMsg.textContent = `uploading ${f.name}…`;
+    const song = upload("Upload song", "audio/*", async (f, note) => {
+      if (f.size > 20 * 1024 * 1024) { note.textContent = "Too large — the limit is 20 MB."; return; }
+      note.textContent = `uploading ${f.name}…`;
       try {
         const r = await fetch("/api/track", {
           method: "PUT",
@@ -943,31 +1119,26 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
           body: f,
         });
         const d = await r.json().catch(() => ({}));
-        if (!r.ok) { songMsg.textContent = d.error || "Upload failed."; return; }
+        if (!r.ok) { note.textContent = d.error || "Upload failed."; return; }
         P.music.src = d.src;
         P.music.title = f.name.replace(/\.[^.]+$/, "");
         titleIn.value = P.music.title;
-        songMsg.textContent = `Uploaded ${f.name}. Press Save to make it live.`;
+        note.textContent = `Uploaded ${f.name}. Press Save to make it live.`;
         changed();
-      } catch { songMsg.textContent = "Network error during upload."; }
+      } catch { note.textContent = "Network error during upload."; }
     });
-    const songRow = row("Upload song", song);
-    songRow.append(songMsg);
-    custom.append(
-      songRow,
-      row("Title", titleIn),
-      row("Artist", text(() => P.music.artist, (v) => (P.music.artist = v))),
-    );
+    song.note.textContent = P.music.src ? "A song is uploaded. Upload another to replace it." : "No song uploaded yet (max 20 MB).";
+    custom.append(group("Your song", song), pair(row("Title", titleIn), row("Artist", text(() => P.music.artist, (v) => (P.music.artist = v)))));
     const showCustom = () => (custom.hidden = P.music.track !== "custom");
-    const music = section("Song",
-      choices([...Object.entries(TRACKS).map(([k, t]) => [k, t.title]), ["custom", "Custom file"], ["off", "No music"]],
-        () => P.music.track, (v) => { P.music.track = v; showCustom(); }),
+    const music = [
+      section("Track", choices([...Object.entries(TRACKS).map(([k, t]) => [k, t.title]), ["custom", "Your upload"], ["off", "No music"]],
+        () => P.music.track, (v) => { P.music.track = v; showCustom(); })),
       custom,
-    );
+    ];
     showCustom();
 
     // links
-    const linkSec = section("Links",
+    const linkSec = [
       row("Link buttons", area(() => (P.links || []).map((l) => [l.title, l.subtitle, l.url, l.icon].join(" | ")).join("\n"),
         (v) => (P.links = lines(v).map(cols).map(([title, subtitle, url, ic]) => ({ title, subtitle, url, icon: ic }))),
         "Title | subtitle | https://… | icon", 4), "One per row. Icon names from simpleicons.org, e.g. youtube, discord, twitch."),
@@ -977,7 +1148,29 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
       row("Badges", area(() => (P.badges || []).map((b) => [b.icon, b.label].join(" | ")).join("\n"),
         (v) => (P.badges = lines(v).map(cols).map(([ic, label]) => ({ icon: ic, label }))),
         "♛ | label", 2)),
-    );
+    ];
+
+    // tabs
+    const content = { profile, cards, theme, bg: background, music, links: linkSec };
+    const tabBar = el("div", "tabs"); tabBar.setAttribute("role", "tablist");
+    const body = el("div", "panel-body");
+    const panes = {};
+    const show = (id) => {
+      activeTab = id;
+      [...tabBar.children].forEach((t) => t.setAttribute("aria-selected", String(t.dataset.id === id)));
+      Object.entries(panes).forEach(([k, p]) => (p.hidden = k !== id));
+      body.scrollTop = 0;
+    };
+    TABS.forEach(([id, label]) => {
+      const t = el("button", "tab", label); t.type = "button"; t.dataset.id = id; t.setAttribute("role", "tab");
+      t.addEventListener("click", () => show(id));
+      tabBar.append(t);
+      const pane = el("div", "pane"); pane.setAttribute("role", "tabpanel");
+      pane.append(...content[id]);
+      panes[id] = pane;
+      body.append(pane);
+    });
+    show(activeTab);
 
     // footer
     const foot = el("div", "panel-foot");
@@ -985,6 +1178,7 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
     const reset = el("button", "btn", "Reset"); reset.type = "button";
     reset.title = "Back to the values in config.js (still needs Save)";
     statusEl = el("p", "status-line", dirty ? "unsaved changes" : "");
+    if (dirty) statusEl.classList.add("warn");
     save.addEventListener("click", async () => {
       statusEl.textContent = "saving…"; statusEl.className = "status-line";
       try {
@@ -998,9 +1192,7 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=scene(uv);col*=1.-.7*dot
     reset.addEventListener("click", () => { P = clone(BASE); buildSettings(); changed(); });
     foot.append(save, reset, statusEl);
 
-    const body = el("div", "panel-body");
-    body.append(profile, cards, theme, background, music, linkSec);
-    panel.append(headRow, body, foot);
+    panel.append(headRow, tabBar, body, foot);
   }
 
   $("gear").addEventListener("click", () => {
