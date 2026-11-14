@@ -771,6 +771,17 @@ async function api(request, env, ctx, url) {
     return json({ error: "Method not allowed." }, 405);
   }
 
+  // Search SoundCloud from inside the editor. Needs an app's client ID and secret (see README); without them it says so.
+  if (path === "sc/search") {
+    const fail = signedIn();
+    if (fail) return fail;
+    if (!env.SOUNDCLOUD_CLIENT_ID || !env.SOUNDCLOUD_CLIENT_SECRET) return json({ configured: false });
+    const q = (url.searchParams.get("q") || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (q.length < 2) return json({ error: "Type at least two letters." }, 400);
+    try { return json({ configured: true, results: await scSearch(env, q) }); }
+    catch (e) { console.error(e); return json({ configured: true, error: "SoundCloud search failed. Try again in a moment." }, 502); }
+  }
+
   if (path === "lyrics") {
     const fail = signedIn();
     if (fail) return fail;
@@ -781,8 +792,49 @@ async function api(request, env, ctx, url) {
   return json({ error: "Not found." }, 404);
 }
 
+// ── SoundCloud search: the official API, signed in as the site's own app (client credentials) ──
+const scApi = (env) => String(env.SOUNDCLOUD_API || "https://api.soundcloud.com").replace(/\/$/, "");
+const scAuth = (env) => String(env.SOUNDCLOUD_AUTH || "https://secure.soundcloud.com").replace(/\/$/, "");
+async function scToken(env) {
+  const hit = await env.KV.get("sctoken", "json");
+  if (hit && hit.token && hit.exp > Date.now() + 60_000) return hit.token;
+  const r = await fetch(`${scAuth(env)}/oauth/token`, {
+    method: "POST",
+    headers: { authorization: `Basic ${btoa(`${env.SOUNDCLOUD_CLIENT_ID}:${env.SOUNDCLOUD_CLIENT_SECRET}`)}`, "content-type": "application/x-www-form-urlencoded", accept: "application/json; charset=utf-8" },
+    body: "grant_type=client_credentials",
+  });
+  if (!r.ok) throw new Error(`SoundCloud refused the app login (${r.status})`);
+  const t = await r.json();
+  if (!t || typeof t.access_token !== "string") throw new Error("SoundCloud sent no token");
+  await env.KV.put("sctoken", JSON.stringify({ token: t.access_token, exp: Date.now() + (Number(t.expires_in) || 3600) * 1000 }), { expirationTtl: 3600 });
+  return t.access_token;
+}
+// What the editor needs from each result. "blocked" means SoundCloud won't play it on other sites (the usual
+// case for big-label songs), "preview" means only a 30-second clip plays there.
+async function scSearch(env, q) {
+  const key = `scq:${hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(q.toLowerCase())))}`;
+  const cached = await env.KV.get(key, "json");
+  if (cached) return cached;
+  const call = async () => fetch(`${scApi(env)}/tracks?${new URLSearchParams({ q, limit: "12", access: "playable,preview,blocked" })}`, { headers: { authorization: `OAuth ${await scToken(env)}`, accept: "application/json; charset=utf-8" } });
+  let r = await call();
+  if (r.status === 401) { await env.KV.delete("sctoken"); r = await call(); }
+  if (!r.ok) throw new Error(`SoundCloud search failed (${r.status})`);
+  const list = await r.json();
+  const text = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, n);
+  const results = (Array.isArray(list) ? list : []).slice(0, 12).map((t) => {
+    const url = text(t && t.permalink_url, 300);
+    if (!/^https:\/\/(www\.)?soundcloud\.com\/[^\s"'<>]+$/.test(url)) return null;
+    const art = text(t.artwork_url || (t.user && t.user.avatar_url), 300);
+    const blocked = t.access === "blocked" || t.streamable === false || (t.embeddable_by && t.embeddable_by !== "all");
+    return { title: text(t.title, 120), artist: text(t.user && t.user.username, 80), url, ms: Number(t.duration) || 0,
+      art: /^https:\/\/[a-z0-9.-]+\.sndcdn\.com\/[^\s"'<>]+$/i.test(art) ? art : "", access: blocked ? "blocked" : t.access === "preview" ? "preview" : "playable" };
+  }).filter(Boolean);
+  await env.KV.put(key, JSON.stringify(results), { expirationTtl: 600 });
+  return results;
+}
+
 // ── auth helpers ────────────────────────────────────────────
-const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const hex =(bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 // Secrets at rest. Logins are stored under a hash of the cookie token, so reading the database can't
 // give anyone a working login. Discord login tokens have to be usable later, so they can't be hashed;

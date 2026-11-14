@@ -71,3 +71,14 @@ To switch it on:
 It only answers commands. It can't read ordinary messages or react to people joining, which needs a bot that stays connected.
 
 Until the client ID and secret are set, the Discord tab says login isn't set up. Only the read-only `identify` and `connections` permissions are asked for. The login tokens are kept on the server and never sent to a browser, and the profile is refreshed from Discord at most once an hour.
+
+## SoundCloud search
+
+The Music tab can search SoundCloud and fill in the track link. It uses SoundCloud's official API, so the site needs a SoundCloud app of its own (https://soundcloud.com/you/apps, if your account can register one). Put its credentials in as secrets:
+
+```bash
+npx wrangler secret put SOUNDCLOUD_CLIENT_ID
+npx wrangler secret put SOUNDCLOUD_CLIENT_SECRET
+```
+
+Without them the search box tells the editor so and offers SoundCloud's own search page instead. Results SoundCloud blocks on other sites (often big-label songs) are greyed out with a red icon, and 30-second previews get an amber one.

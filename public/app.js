@@ -21,7 +21,8 @@
     decoration: "", // a Discord avatar decoration (only ever set by the sync switch)
     sync: { pfp: false, username: false, presence: false, decoration: false }, // what to copy from a linked Discord account; all off by default
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
-      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", intro: "terminal", act: "same", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
+      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", intro: "terminal", particles: "embers", act: "same", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
+    colorways: [], // the colour sets this person saved: [{ name, c: [main, secondary, highlight] }]
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
   };
@@ -121,19 +122,21 @@
   // ── look: card, picture, name, buttons, fonts, entrance ───
   const STYLE_OPTS = {
     cursor: [["cross", "Crosshair"], ["dot", "Dot"], ["ring", "Ring"], ["target", "Target"], ["plus", "Plus"], ["diamond", "Diamond"], ["square", "Square"],
-      ["star", "Sparkle"], ["arrow", "Arrow"], ["system", "System"], ["none", "Hidden"]],
+      ["star", "Sparkle"], ["heart", "Heart"], ["orb", "Orb"], ["dagger", "Dagger"], ["arrow", "Arrow"], ["system", "System"], ["none", "Hidden"]],
     border: [["spin", "Spin"], ["comet", "Comet"], ["dashes", "Dashes"], ["flow", "Flow"], ["pulse", "Pulse"], ["static", "Still"], ["none", "Off"]],
-    card: [["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["neon", "Neon"], ["soft", "Soft"], ["bare", "No card"]],
+    card: [["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["neon", "Neon"], ["soft", "Soft"], ["aqua", "Aqua gloss"], ["bubble", "Y2K bubble"], ["paper", "Paper (light)"], ["gothic", "Gothic"], ["bare", "No card"]],
     avatar: [["circle", "Normal"], ["hex", "Hexagon"]],
     ring: [["spin", "Spinning"], ["solid", "Solid"], ["none", "None"]],
-    name: [["glow", "Glow"], ["gradient", "Gradient"], ["chrome", "Chrome"], ["outline", "Outline"], ["plain", "Plain"]],
-    links: [["slide", "Slide fill"], ["outline", "Outline"], ["solid", "Solid"], ["ghost", "Minimal"]],
+    name: [["glow", "Glow"], ["gradient", "Gradient"], ["chrome", "Chrome"], ["gloss", "Gloss"], ["shadow", "Soft shadow"], ["outline", "Outline"], ["plain", "Plain"]],
+    links: [["slide", "Slide fill"], ["outline", "Outline"], ["solid", "Solid"], ["ghost", "Minimal"], ["gel", "Gel"], ["bevel", "Bevel"], ["plain", "Clean"]],
     socials: [["square", "Boxed"], ["bare", "Icon only"]],
-    enter: [["blur", "Flash"], ["rise", "Rise"], ["drop", "Drop"], ["zoom", "Zoom"], ["flip", "Flip"], ["glitch", "Glitch"], ["spin", "Spin"], ["fade", "Fade"]],
+    enter: [["blur", "Flash"], ["rise", "Rise"], ["drop", "Drop"], ["zoom", "Zoom"], ["flip", "Flip"], ["glitch", "Glitch"], ["spin", "Spin"], ["fade", "Fade"], ["soft", "Soft"], ["pop", "Pop"]],
+    // What the floating particles are.
+    particles: [["embers", "Embers"], ["sparkles", "Sparkles"], ["bubbles", "Bubbles"], ["petals", "Petals"], ["ash", "Ash"], ["hearts", "Hearts"]],
     // The Discord activity panel's own look ("same" follows the card).
     act: [["same", "Like the card"], ["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["neon", "Neon"], ["soft", "Soft"], ["bare", "No card"]],
     // What plays on the "click to enter" screen before the button appears.
-    intro: [["terminal", "Terminal"], ["decode", "Decode"], ["type", "Typewriter"], ["bar", "Loading bar"], ["hex", "Access granted"], ["glitch", "Glitch"], ["matrix", "Code rain"], ["scan", "Radar"], ["none", "None"]],
+    intro: [["terminal", "Terminal"], ["decode", "Decode"], ["type", "Typewriter"], ["bar", "Loading bar"], ["hex", "Access granted"], ["glitch", "Glitch"], ["matrix", "Code rain"], ["scan", "Radar"], ["welcome", "Welcome"], ["blocks", "Loading window"], ["bubbles", "Bubbles"], ["candle", "Candlelight"], ["none", "None"]],
   };
   // Google Fonts, fetched only when chosen. The value is the font's address on fonts.googleapis.com.
   const FONTS = {
@@ -142,9 +145,15 @@
     "Righteous": "Righteous", "Monoton": "Monoton", "Rubik Mono One": "Rubik+Mono+One", "Press Start 2P": "Press+Start+2P", "VT323": "VT323", "Caveat": "Caveat:wght@700",
     "JetBrains Mono": "JetBrains+Mono:wght@400;600;800", "Space Mono": "Space+Mono:wght@400;700", "IBM Plex Mono": "IBM+Plex+Mono:wght@400;600;700",
     "Share Tech Mono": "Share+Tech+Mono", "DM Sans": "DM+Sans:wght@400;700;800",
+    "Syncopate": "Syncopate:wght@700", "Michroma": "Michroma", "Audiowide": "Audiowide", "Bungee": "Bungee", "Fredoka": "Fredoka:wght@500;700",
+    "Quicksand": "Quicksand:wght@500;700", "Nunito": "Nunito:wght@600;800", "Comfortaa": "Comfortaa:wght@500;700", "Poppins": "Poppins:wght@500;700",
+    "Manrope": "Manrope:wght@500;800", "Cinzel": "Cinzel:wght@600;800", "Cinzel Decorative": "Cinzel+Decorative:wght@700", "UnifrakturCook": "UnifrakturCook:wght@700",
+    "Pirata One": "Pirata+One", "IM Fell English": "IM+Fell+English", "Cormorant Garamond": "Cormorant+Garamond:wght@500;700",
   };
-  const NAME_FONTS = ["Space Grotesk", "Inter", "Syne", "Unbounded", "Orbitron", "Bebas Neue", "Archivo Black", "Playfair Display", "Righteous", "Monoton", "Rubik Mono One", "Press Start 2P", "VT323", "Caveat"];
-  const BODY_FONTS = ["JetBrains Mono", "Space Mono", "IBM Plex Mono", "Share Tech Mono", "VT323", "Inter", "DM Sans", "Space Grotesk"];
+  const NAME_FONTS = ["Space Grotesk", "Inter", "Syne", "Unbounded", "Orbitron", "Bebas Neue", "Archivo Black", "Playfair Display", "Righteous", "Monoton", "Rubik Mono One", "Press Start 2P", "VT323", "Caveat",
+    "Syncopate", "Michroma", "Audiowide", "Bungee", "Fredoka", "Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Cinzel", "Cinzel Decorative", "UnifrakturCook", "Pirata One"];
+  const BODY_FONTS = ["JetBrains Mono", "Space Mono", "IBM Plex Mono", "Share Tech Mono", "VT323", "Inter", "DM Sans", "Space Grotesk",
+    "Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Fredoka", "Cormorant Garamond", "IM Fell English", "Cinzel"];
   const fontsLoaded = new Set(["Space Grotesk", "JetBrains Mono"]); // these two come with the page
   function useFont(name) {
     if (!FONTS[name]) return false;
@@ -263,6 +272,31 @@
       }
       x.fillStyle = "#000"; x.fillRect(0, 0, W, H); x.fillStyle = col; x.font = "800 22px monospace"; x.textAlign = "center";
       x.fillText(introName().toUpperCase(), W / 2, H / 2 + 8); await sleep(550);
+    },
+    async welcome(box) {
+      box.append(el("div", "intro-small", "welcome to")); await sleep(500);
+      box.append(el("div", "intro-big", introName())); await sleep(1500);
+    },
+    async blocks(box) {
+      const win = el("div", "intro-win"), bar = el("div", "intro-win-bar", `${introName()}.exe`), body = el("div", "intro-win-body"), track = el("div", "intro-blocks");
+      for (let i = 0; i < 14; i++) track.append(el("i"));
+      body.append(el("div", "", "loading…"), track); win.append(bar, body); box.append(win);
+      for (const b of track.children) { b.classList.add("on"); await sleep(70 + Math.random() * 90); }
+      bar.textContent = `${introName()}.exe ✦ ready`; await sleep(450);
+    },
+    async bubbles(box) {
+      const f = el("div", "intro-bubbles");
+      for (let i = 0; i < 18; i++) {
+        const b = el("i"), z = 10 + Math.random() * 26;
+        b.style.cssText = `left:${(Math.random() * 92).toFixed(1)}%;width:${z.toFixed(0)}px;height:${z.toFixed(0)}px;animation-delay:${(Math.random() * 1.1).toFixed(2)}s;animation-duration:${(1.5 + Math.random() * 1.3).toFixed(2)}s`;
+        f.append(b);
+      }
+      box.append(f, el("div", "intro-big", introName())); await sleep(2400);
+    },
+    async candle(box) {
+      const t = el("div", "intro-big intro-candle", `† ${introName()} †`); t.style.opacity = "0.2"; box.append(t);
+      for (let i = 0; i < 14; i++) { t.style.opacity = String(0.25 + Math.random() * 0.75); await sleep(70 + Math.random() * 100); }
+      t.style.opacity = "1"; await sleep(650);
     },
     async scan(box) {
       const r = el("div", "intro-radar"), label = el("div", "intro-small", "scanning…");
@@ -738,6 +772,78 @@ cc+=c3*exp(-sd*2.)*.25*K.z*lit;
 float rim=smoothstep(0.,.35,dens)*(1.-smoothstep(.35,.8,dens));
 col=mix(col,cc+c3*rim*lit*.4*K.z,dens*(.9-fi*.12));}
 return col;}` },
+    mesh: { label: "Soft gradient", opts: [["flow","Movement",0,3,1],["soft","Softness",0.4,2,1],["light","Top light",0,2,1]], src: `vec3 scene(vec2 uv){
+float tt=t*.13*K.x;vec2 p=uv*.9+(m-.5)*.25;
+vec2 a1=vec2(sin(tt*1.1)*.5,cos(tt*.9)*.28)+vec2(-.2,.12),a2=vec2(cos(tt*.8+2.)*.5,sin(tt*1.2+1.)*.3)+vec2(.32,-.1),a3=vec2(sin(tt*.7+4.)*.45,cos(tt*1.)*.3)+vec2(-.05,-.22);
+float k=2./K.y;vec2 d1=p-a1,d2=p-a2,d3=p-a3;
+float w1=exp(-dot(d1,d1)*k),w2=exp(-dot(d2,d2)*k),w3=exp(-dot(d3,d3)*k);
+vec3 col=(c1*w1+c2*w2+c3*w3*.8)/(w1+w2+w3*.8+.0001);
+col+=(fbm(p*2.5+tt)-.5)*.05;
+col+=vec3(1.)*.12*K.z*smoothstep(-.1,.6,uv.y);
+return col;}` },
+    gradient: { label: "Gradient", opts: [["angle","Angle",0,6.28,1.2],["mix","Colour mix",0.3,1.8,1],["light","Light spot",0,2,1]], src: `vec3 scene(vec2 uv){
+vec2 d=vec2(cos(K.x),sin(K.x));float g=clamp(dot(uv,d)*K.y*.9+.5,0.,1.);
+vec3 col=mix(c1,c2,smoothstep(0.,1.,g));
+float s=length(uv-(m-.5)*vec2(r.x/r.y,1.)*.8);col=mix(col,c3,exp(-s*s*3.)*.32*K.z);
+return col+(fbm(uv*3.)-.5)*.015;}` },
+    bubbles: { label: "Bubbles", opts: [["rise","Rise speed",0,3,1],["size","Bubble size",0.5,2,1],["rays","Light rays",0,2,1]], src: `vec3 scene(vec2 uv){
+vec3 col=mix(c2*.5,c1*.95,smoothstep(-.6,.6,uv.y));
+float ray=sin((uv.x+uv.y*.55)*7.+t*.2)*.5+.5;ray*=exp(-pow((uv.x*.9+uv.y*.3),2.)*2.2);
+col+=c3*(.05+.08*ray)*K.z;
+for(int L=0;L<3;L++){float fl=float(L);float sc=(2.2+fl*1.8)/K.y;
+float x=uv.x*sc,id=floor(x);float h=hash(vec2(id,fl*7.1)),h2=hash(vec2(id+3.3,fl+1.7));
+float rad=(.12+.14*h2)/sc;float cx=(id+.3+.4*h)/sc+sin(t*.6+h*6.)*.012;
+float sp=(.05+.07*h2)*K.x*(1.-fl*.15);float cy=mod(t*sp+h*5.,1.5)-.75;
+vec2 q=uv-vec2(cx,cy);float d=length(q);
+float fill=smoothstep(rad,rad-.006,d);float rim=smoothstep(rad-.025/sc,rad,d)*fill;
+float hl=smoothstep(rad*.3,0.,length(q-vec2(-rad*.35,rad*.42)));
+float lit=1.-fl*.22;
+col+=(c3*rim*.75+c3*hl*.9+c1*fill*.12+c2*smoothstep(rad*.6,rad,d)*fill*.1)*lit*step(.3,h2+.25);}
+return col;}` },
+    sparkle: { label: "Sparkle", opts: [["stars","Star amount",0.3,2,1],["twinkle","Twinkle speed",0,3,1],["haze","Haze",0,2,1]], src: `vec3 scene(vec2 uv){
+vec3 col=mix(c2*.32,c1*.5,smoothstep(-.6,.6,uv.y+.12*sin(uv.x*2.+t*.15)));
+col*=.7+.3*K.z+.15*fbm(uv*2.+t*.04);
+for(int L=0;L<3;L++){float fl=float(L);float sc=4.2+fl*3.4;
+vec2 p=uv*sc+vec2(fl*7.3,-t*.02*(fl+1.)),id=floor(p),f=fract(p)-.5;
+float h=hash(id+fl*13.1),h2=hash(id+fl*5.7+9.1);
+if(h>1.-.34*K.x){vec2 o=(vec2(hash(id+1.3),hash(id+2.9))-.5)*.5;vec2 q=abs(f-o);
+float line=exp(-q.x*q.x*1100.)*exp(-q.y*(11.-fl*2.))+exp(-q.y*q.y*1100.)*exp(-q.x*(11.-fl*2.));
+float core=exp(-dot(q,q)*520.);float tw=.45+.55*sin(t*K.y*(1.+h2*2.5)+h2*40.);
+col+=mix(c3,c1,h2)*(line*.9+core)*tw*(1.1-fl*.25);}}
+return col;}` },
+    grid: { label: "Retro grid", opts: [["scroll","Scroll speed",0,3,1],["glow","Grid glow",0,3,1],["sun","Sun size",0.4,2,1]], src: `vec3 scene(vec2 uv){
+float hz=-.06;vec3 col=mix(c1*.85,c2*.22,smoothstep(hz,.6,uv.y));
+vec2 sp=vec2(0.,hz+.2);float sr=.2*K.z;float sd=length(uv-sp);
+float sun=smoothstep(sr,sr-.005,sd);
+float cut=step(sp.y,uv.y)+step(.5,fract((uv.y-hz)*(24.-14.*smoothstep(hz,hz+.4,uv.y))+t*.05))*step(uv.y,sp.y);
+vec3 sc=mix(c1,c3,smoothstep(sp.y-sr,sp.y+sr,uv.y));
+col=mix(col,sc,sun*min(1.,cut));
+col+=c1*exp(-sd*sd*14./(K.z*K.z))*.18;
+if(uv.y<hz){float z=1./(hz-uv.y);float X=uv.x*z,Z=z+t*K.x*.6;
+float gx=abs(fract(X*1.6)-.5),gz=abs(fract(Z*.5)-.5);
+float w=.05+.4/(1.+z*3.);float line=max(smoothstep(w,0.,gx),smoothstep(w,0.,gz));
+float fade=exp(-z*.07)*(1.-exp(-z*2.));
+vec3 g=mix(c2*.12,c1,line*fade*K.y);col=g+c1*line*fade*K.y*.4;col+=c1*exp(-(hz-uv.y)*14.)*.2*K.y;}
+return col;}` },
+    cathedral: { label: "Cathedral", opts: [["glow","Window glow",0,3,1],["rays","Light rays",0,3,1],["dust","Dust",0,3,1]], src: `vec3 scene(vec2 uv){
+vec3 col=vec3(.03,.02,.024)+c2*.05*fbm(uv*2.+t*.01);
+float P=.62;float id=floor(uv.x/P+.5);float px=uv.x-id*P;
+vec2 p=vec2(px,uv.y+.4);float hw=.115,hb=.42,top=.78;
+float wx=hw*(p.y<hb?1.:clamp((top-p.y)/(top-hb),0.,1.));
+float inside=step(0.,p.y)*step(abs(px),wx)*step(p.y,top);
+float edge=smoothstep(.012,0.,abs(abs(px)-wx))*step(0.,p.y)*step(p.y,top)+smoothstep(.012,0.,abs(p.y))*step(abs(px),hw);
+float hh=hash(vec2(id,3.1));
+float bars=smoothstep(.006,0.,abs(fract(p.y*7.)-.5)-.485)+smoothstep(.006,0.,abs(px));
+vec3 glass=mix(c1,c2,smoothstep(.2,.8,fbm(vec2(px*9.,p.y*5.)+hh*9.)));glass=mix(glass,c3,.18*smoothstep(.55,.9,p.y));
+vec3 wcol=glass*(.45+.55*fbm(vec2(px*6.,p.y*3.)+t*.02))*(1.-.75*bars);
+col=mix(col,wcol*(1.1+K.x*.9),inside);
+col+=c3*.08*edge;
+float ray=smoothstep(.2,1.,.5+.5*sin((uv.x+uv.y*.42)*18.+hh*6.))*smoothstep(.55,-.5,uv.y)*smoothstep(-.7,.1,uv.y+.5);
+float haze=.5+.5*fbm(uv*3.+vec2(0.,t*.03));
+col+=glass*ray*haze*.22*K.y*(.3+.7*step(.0,.6-uv.y));
+vec2 dp=uv*14.+vec2(t*.05,-t*.07);vec2 di=floor(dp);float dh=hash(di);
+col+=c3*step(.985,dh)*smoothstep(.3,0.,length(fract(dp)-.5))*(.5+.5*sin(t*1.5+dh*30.))*.5*K.z;
+return col;}` },
     void: { label: "Void (off)", opts: [["glow","Glow",0,4,1],["size","Glow size",0.3,3,1],["fog","Fog",0,5,1]], src: `vec3 scene(vec2 uv){
 float d=length(uv-(m-.5)*vec2(r.x/r.y,1.));
 return vec3(.004)+c1*(.05+.12*a)*K.x*exp(-d*d*5./(K.y*K.y))+c2*.03*K.z*fbm(uv*2.+t*.05);}` },
@@ -938,6 +1044,43 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     }
     if (n >= 20) parts.push({ ring: true, x, y, r: 4, vr: speed * 1.6, life: 1, decay: 0.035, c: accent[0] });
   }
+  // One floating particle of the chosen kind. They share the ember motion (sway, twinkle, fade-in) with their own start and shape.
+  function spawn(kind) {
+    const W = innerWidth, H = innerHeight, depth = 0.5 + Math.random(), col = () => accent[(Math.random() * 3) | 0];
+    const base = { g: 0, drag: 1, life: 1, ember: true, ph: Math.random() * 6.283, age: 0, rot: Math.random() * 6.283, vr: (Math.random() - 0.5) * 0.04 };
+    if (kind === "sparkles") parts.push({ ...base, x: Math.random() * W, y: Math.random() * H, vx: 0, vy: -0.05, decay: 0.006 + Math.random() * 0.006, c: col(), s: 2 + Math.random() * 4, shape: "star", still: true });
+    else if (kind === "bubbles") parts.push({ ...base, x: Math.random() * W, y: H + 20, vx: 0, vy: -(0.35 + Math.random() * 0.9) * depth, decay: 0.0016 + Math.random() * 0.002, c: col(), s: 5 + Math.random() * 13 * depth, shape: "bubble", still: true });
+    else if (kind === "petals") parts.push({ ...base, x: Math.random() * (W + 120) - 60, y: -14, vx: 0.3 + Math.random() * 0.5, vy: (0.5 + Math.random() * 0.9) * depth, decay: 0.0022 + Math.random() * 0.002, c: Math.random() < 0.7 ? accent[0] : accent[2], s: 4 + Math.random() * 5, shape: "petal", vr: (Math.random() - 0.5) * 0.08 });
+    else if (kind === "ash") parts.push({ ...base, x: Math.random() * (W + 80) - 40, y: -8, vx: 0.15 + Math.random() * 0.3, vy: (0.25 + Math.random() * 0.6) * depth, decay: 0.002 + Math.random() * 0.002, c: accent[2], s: 0.8 + Math.random() * 1.8, shape: "ash" });
+    else if (kind === "hearts") parts.push({ ...base, x: Math.random() * W, y: H + 20, vx: 0, vy: -(0.4 + Math.random() * 0.8) * depth, decay: 0.002 + Math.random() * 0.002, c: Math.random() < 0.6 ? accent[0] : accent[1], s: 4 + Math.random() * 6 * depth, shape: "heart", vr: 0 });
+    else parts.push({ ...base, x: Math.random() * W, y: H + 8, vx: (Math.random() - 0.5) * 0.4, vy: -(0.5 + Math.random() * 1.4) * depth,
+      decay: 0.0025 + Math.random() * 0.0035, c: col(), s: (0.7 + Math.random() * 1.4) * depth });
+  }
+  function drawShape(p, alpha) {
+    const r = p.s;
+    fxc.save(); fxc.translate(p.x, p.y); fxc.rotate(p.rot || 0); fxc.globalAlpha = alpha;
+    if (p.shape === "star") {
+      fxc.drawImage(sprite(p.c), -r * 2.2, -r * 2.2, r * 4.4, r * 4.4);
+      fxc.fillStyle = "#fff"; fxc.beginPath(); fxc.moveTo(0, -r * 1.5);
+      fxc.quadraticCurveTo(r * 0.14, -r * 0.14, r * 1.5, 0); fxc.quadraticCurveTo(r * 0.14, r * 0.14, 0, r * 1.5);
+      fxc.quadraticCurveTo(-r * 0.14, r * 0.14, -r * 1.5, 0); fxc.quadraticCurveTo(-r * 0.14, -r * 0.14, 0, -r * 1.5); fxc.fill();
+    } else if (p.shape === "bubble") {
+      fxc.strokeStyle = p.c; fxc.lineWidth = 1.3; fxc.beginPath(); fxc.arc(0, 0, r, 0, 6.283); fxc.stroke();
+      fxc.fillStyle = hexA(p.c, 0.07); fxc.fill();
+      fxc.strokeStyle = "rgba(255,255,255,.85)"; fxc.lineWidth = 1.5; fxc.beginPath(); fxc.arc(0, 0, r * 0.68, 3.5, 4.5); fxc.stroke();
+      fxc.fillStyle = "rgba(255,255,255,.7)"; fxc.beginPath(); fxc.arc(-r * 0.4, -r * 0.42, Math.max(1, r * 0.13), 0, 6.283); fxc.fill();
+    } else if (p.shape === "petal") {
+      fxc.fillStyle = p.c; fxc.beginPath(); fxc.ellipse(0, 0, r, r * 0.55, 0, 0, 6.283); fxc.fill();
+      fxc.fillStyle = "rgba(255,255,255,.18)"; fxc.beginPath(); fxc.ellipse(-r * 0.2, -r * 0.1, r * 0.5, r * 0.2, 0, 0, 6.283); fxc.fill();
+    } else if (p.shape === "ash") {
+      fxc.fillStyle = p.c; fxc.beginPath(); fxc.ellipse(0, 0, r, r * 0.7, 0, 0, 6.283); fxc.fill();
+    } else if (p.shape === "heart") {
+      fxc.fillStyle = p.c; fxc.beginPath(); fxc.moveTo(0, r * 0.9);
+      fxc.bezierCurveTo(-r * 1.3, r * 0.1, -r * 0.8, -r * 0.9, 0, -r * 0.35); fxc.bezierCurveTo(r * 0.8, -r * 0.9, r * 1.3, r * 0.1, 0, r * 0.9); fxc.fill();
+      fxc.fillStyle = "rgba(255,255,255,.35)"; fxc.beginPath(); fxc.arc(-r * 0.45, -r * 0.35, r * 0.18, 0, 6.283); fxc.fill();
+    }
+    fxc.restore();
+  }
   let lastFx = performance.now();
   function drawFx(now) {
     const dt = Math.min(3, (now - lastFx) / 16.667 || 1); lastFx = now;
@@ -951,13 +1094,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     fxc.clearRect(0, 0, innerWidth, innerHeight);
     fxc.globalCompositeOperation = "lighter";
     // embers drift up from the bottom, thicker on the beat; each sways on its own and twinkles
-    const emb = amount("amt", "embers");
-    const want = (0.18 + level * 0.6) * emb * dt;
-    for (let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0); n > 0 && !reduced && P.fx.embers && parts.length < 220 * Math.max(1, emb); n--) {
-      const depth = 0.5 + Math.random();
-      parts.push({ x: Math.random() * innerWidth, y: innerHeight + 8, vx: (Math.random() - 0.5) * 0.4, vy: -(0.5 + Math.random() * 1.4) * depth,
-        g: 0, drag: 1, life: 1, decay: 0.0025 + Math.random() * 0.0035, c: accent[(Math.random() * 3) | 0], s: (0.7 + Math.random() * 1.4) * depth, ember: true, ph: Math.random() * 6.283, age: 0 });
-    }
+    const emb = amount("amt", "embers"), kind = document.body.dataset.particles || "embers";
+    const want = (0.18 + level * 0.6) * emb * dt * (kind === "embers" ? 1 : 0.6);
+    for (let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0); n > 0 && !reduced && P.fx.embers && parts.length < 220 * Math.max(1, emb); n--) spawn(kind);
     for (let i = parts.length - 1; i >= 0; i--) {
       const p = parts[i];
       p.life -= p.decay * dt;
@@ -971,11 +1110,19 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       let alpha = Math.min(1, p.life * 1.5);
       if (p.ember) {
         p.age += dt;
-        p.vx += Math.sin(p.age * 0.035 + p.ph) * 0.018 * dt;
-        alpha *= Math.min(1, p.age / 24) * (0.7 + 0.3 * Math.sin(p.age * 0.13 + p.ph));
+        p.vx += Math.sin(p.age * 0.035 + p.ph) * (p.shape ? 0.012 : 0.018) * dt;
+        p.rot += (p.vr || 0) * dt;
+        alpha *= Math.min(1, p.age / 24) * (p.shape === "star" ? 0.5 + 0.5 * Math.sin(p.age * 0.12 + p.ph) : p.shape ? 0.9 : 0.7 + 0.3 * Math.sin(p.age * 0.13 + p.ph));
       }
       p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.g * dt; const d = Math.pow(p.drag, dt); p.vx *= d; if (!p.ember) p.vy *= d;
+      if (p.shape) {
+        if (p.still) { p.vx *= 0.9; p.vy = p.shape === "star" ? -0.03 : p.vy; }
+        fxc.globalCompositeOperation = p.shape === "petal" || p.shape === "ash" ? "source-over" : "lighter";
+        drawShape(p, alpha);
+        continue;
+      }
       const r = p.s * (p.ember ? 3.4 : 2.4 + p.life * 2);
+      fxc.globalCompositeOperation = "lighter";
       fxc.globalAlpha = alpha;
       fxc.drawImage(sprite(p.c), p.x - r, p.y - r, r * 2, r * 2);
     }
@@ -1192,6 +1339,56 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     try { const u = new URL(String(v || "").trim()); return u.protocol === "https:" && /(^|\.)soundcloud\.com$/.test(u.hostname) && u.pathname.length > 1 ? u.href : ""; }
     catch { return ""; }
   };
+  // Search SoundCloud without leaving the editor. Tracks SoundCloud won't play on other sites carry an icon.
+  function scSearchBox(startQuery, onPick) {
+    const wrap = el("div", "scs"), find = el("input"), go = el("button", "btn", "Search"), row = el("div", "pair");
+    find.type = "text"; find.placeholder = "song or artist to look for"; find.maxLength = 120; go.type = "button";
+    const note = el("small", "", ""), list = el("div", "scs-list");
+    const NO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M5.600 5.600l12.800 12.800"/></svg>';
+    const CLIP = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+    const open = () => window.open(`https://soundcloud.com/search/sounds?q=${encodeURIComponent(find.value.trim() || (startQuery && startQuery()) || "")}`, "_blank", "noopener");
+    const clock = (ms) => { const t = Math.round(ms / 1000); return t ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}` : ""; };
+    const run = async () => {
+      const q = find.value.trim() || (startQuery && startQuery()) || "";
+      if (q.length < 2) { note.className = ""; note.textContent = "Type a song or artist first."; return; }
+      note.className = ""; note.textContent = "searching…"; list.replaceChildren(); go.disabled = true;
+      try {
+        const r = await fetch(`/api/sc/search?q=${encodeURIComponent(q)}`), d = await r.json().catch(() => ({}));
+        if (d.configured === false) {
+          note.textContent = "Built-in search isn't switched on for this site yet (it needs a SoundCloud app, see the README). Search on SoundCloud's own site instead and paste the link above.";
+          const b = el("button", "btn", "Search on SoundCloud ↗"); b.type = "button"; b.addEventListener("click", open); list.append(b);
+          return;
+        }
+        if (!r.ok) { note.className = "bad"; note.textContent = d.error || "Search failed."; return; }
+        const res = Array.isArray(d.results) ? d.results : [];
+        note.textContent = res.length ? "" : "Nothing found for that.";
+        res.forEach((t) => {
+          const b = el("button", `scs-row${t.access === "blocked" ? " blocked" : ""}`), art = el("span", "scs-art"), txt = el("span", "scs-txt");
+          b.type = "button";
+          if (t.art) { const i = new Image(); i.alt = ""; i.referrerPolicy = "no-referrer"; i.src = t.art; i.onerror = () => i.remove(); art.append(i); }
+          txt.append(el("b", "", t.title || "Untitled"), el("small", "", [t.artist, clock(t.ms)].filter(Boolean).join(" · ")));
+          b.append(art, txt);
+          if (t.access !== "playable") {
+            const tag = el("span", `scs-tag ${t.access}`); tag.innerHTML = t.access === "blocked" ? NO : CLIP;
+            tag.title = t.access === "blocked" ? "SoundCloud blocks this song outside soundcloud.com, so it can't play here. Upload the file instead." : "SoundCloud only plays a 30-second preview of this song on other sites.";
+            b.title = tag.title; b.append(tag);
+          }
+          if (t.access === "blocked") b.disabled = true;
+          else b.addEventListener("click", () => { onPick(t); note.className = ""; note.textContent = `Picked ${t.title}.`; });
+          list.append(b);
+        });
+        if (res.some((t) => t.access !== "playable")) {
+          const key = el("small", "scs-key", ""); key.innerHTML = `<span class="scs-tag blocked">${NO}</span> blocked outside soundcloud.com (often big-label songs) &nbsp; <span class="scs-tag preview">${CLIP}</span> 30-second preview only`;
+          list.append(key);
+        }
+      } catch { note.className = "bad"; note.textContent = "Network error."; }
+      finally { go.disabled = false; }
+    };
+    go.addEventListener("click", run);
+    find.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } });
+    row.append(find, go); wrap.append(row, note, list);
+    return wrap;
+  }
   const wantKey = () => `${P.music.track}|${P.music.src || ""}|${P.music.track === "soundcloud" ? scUrl(P.music.soundcloud) : ""}`;
   let scApi; // SoundCloud's widget script, loaded on first use
   const loadSC = () => scApi || (scApi = new Promise((resolve, reject) => {
@@ -1521,6 +1718,14 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     "Vapor": ["#c77dff", "#ff8fab", "#caffff"],
     "Hazard": ["#facc15", "#ef4444", "#ffffff"],
     "Ghost": ["#cbd5e1", "#64748b", "#ffffff"],
+    "Y2K": ["#ff5fd2", "#5ad8ff", "#f4eaff"],
+    "Aqua": ["#3aa8ff", "#79e6ff", "#ffffff"],
+    "Cotton": ["#ffb3d9", "#b5d8ff", "#fff7fb"],
+    "Retro": ["#ff4fa3", "#7a5cff", "#ffe66d"],
+    "Gothic": ["#b3122b", "#4a0a16", "#e8dcc8"],
+    "Rose": ["#e11d74", "#9d174d", "#ffe4ef"],
+    "Slate": ["#4f46e5", "#c7d2fe", "#111827"],
+    "Sage": ["#5f8f6b", "#cfe3d3", "#14281b"],
   };
   // A cursor drawn as a small SVG in the page's colours. Returns the picture and where its "tip" is.
   function cursorSvg(kind, c1, c3) {
@@ -1534,6 +1739,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       case "diamond": return wrap(`<path d='M12 2 22 12 12 22 2 12Z' fill='none' stroke='${c1}' stroke-width='2' stroke-linejoin='round'/>${dot}`);
       case "square": return wrap(`<rect x='4' y='4' width='16' height='16' fill='none' stroke='${c1}' stroke-width='2'/>${dot}`);
       case "star": return wrap(`<path d='M12 1 14.600 9.400 23 12 14.600 14.600 12 23 9.400 14.600 1 12 9.400 9.400Z' fill='${c1}' stroke='#fff' stroke-width='1' stroke-linejoin='round'/>`);
+      case "heart": return wrap(`<path d='M12 21C4 14.500 2 10.500 2 7.500 2 4.800 4 3 6.500 3 8.700 3 10.800 4.300 12 6.300 13.200 4.300 15.300 3 17.500 3 20 3 22 4.800 22 7.500 22 10.500 20 14.500 12 21Z' fill='${c1}' stroke='#fff' stroke-width='1.200' stroke-linejoin='round'/>`, 12, 20);
+      case "orb": return wrap(`<defs><radialGradient id='g' cx='.35' cy='.3' r='.8'><stop offset='0' stop-color='#fff'/><stop offset='.35' stop-color='${c1}'/><stop offset='1' stop-color='${c1}' stop-opacity='.55'/></radialGradient></defs><circle cx='12' cy='12' r='8.500' fill='url(#g)' stroke='#fff' stroke-opacity='.8' stroke-width='1.200'/>`);
+      case "dagger": return wrap(`<path d='M12 1.500 14 12.500 12 22.500 10 12.500Z' fill='${c1}' stroke='#000' stroke-opacity='.5' stroke-width='.8' stroke-linejoin='round'/><path d='M7 9.500h10' stroke='${c3}' stroke-width='2.200' stroke-linecap='round'/>`, 12, 3);
       case "arrow": return wrap(`<path d='M3.500 2.500v17l4.600-4.200 3.400 6.700 2.700-1.300-3.300-6.700h6.600Z' fill='${c1}' stroke='#fff' stroke-width='1.300' stroke-linejoin='round'/>`, 3, 2);
       default: return wrap(`<g stroke='${c1}' stroke-width='2'><path d='M12 1v7M12 16v7M1 12h7M16 12h7'/></g>${dot}`);
     }
@@ -1989,6 +2197,28 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     }
   }
 
+  // ── starter looks: ready-made styles, loaded through the same pick-what-to-take dialog ──
+  const LOOKS = [
+    ["Y2K", "chrome bubbles, sparkles and bevelled buttons", { accent: ["#ff5fd2", "#5ad8ff", "#f4eaff"], background: "sparkle", bgs: {},
+      style: { card: "bubble", corners: false, avatar: "circle", ring: "solid", name: "gloss", links: "bevel", socials: "square", border: "none", rCard: 28, rBtn: 10, rAv: 50, nameFont: "Syncopate", bodyFont: "Quicksand", cursor: "star", intro: "blocks", enter: "pop", particles: "sparkles" },
+      fx: { scan: false, grain: false, embers: true, tilt: true, trail: true, click: true }, amt: { scan: 0, grain: 0, embers: 1, tilt: 1, glow: 1.2 } }],
+    ["Frutiger Aero", "glossy glass, bubbles and gel buttons", { accent: ["#3aa8ff", "#79e6ff", "#ffffff"], background: "bubbles", bgs: { bubbles: { vignette: 0.15 } },
+      style: { card: "aqua", corners: false, avatar: "circle", ring: "solid", name: "gloss", links: "gel", socials: "square", border: "none", rCard: 26, rBtn: 14, rAv: 50, nameFont: "Nunito", bodyFont: "Nunito", cursor: "orb", intro: "bubbles", enter: "soft", particles: "bubbles" },
+      fx: { scan: false, grain: false, embers: true, tilt: true, trail: false, click: true }, amt: { scan: 0, grain: 0, embers: 1, tilt: 1, glow: 1 } }],
+    ["Clean", "simple, light and professional, like a link page", { accent: ["#4f46e5", "#c7d2fe", "#111827"], background: "gradient", bgs: { gradient: { vignette: 0 } },
+      style: { card: "paper", corners: false, avatar: "circle", ring: "none", name: "plain", links: "plain", socials: "square", border: "none", rCard: 18, rBtn: 12, rAv: 50, nameFont: "Inter", bodyFont: "Inter", cursor: "system", intro: "none", enter: "soft", particles: "embers" },
+      fx: { scan: false, grain: false, embers: false, tilt: false, trail: false, click: false }, amt: { scan: 0, grain: 0, embers: 0, tilt: 0, glow: 0 } }],
+    ["Gothic", "blackletter, candlelight and falling ash", { accent: ["#b3122b", "#4a0a16", "#e8dcc8"], background: "cathedral", bgs: {},
+      style: { card: "gothic", corners: true, avatar: "circle", ring: "solid", name: "plain", links: "outline", socials: "bare", border: "none", rCard: 2, rBtn: 2, rAv: 50, nameFont: "UnifrakturCook", bodyFont: "Cormorant Garamond", cursor: "dagger", intro: "candle", enter: "fade", particles: "ash" },
+      fx: { scan: false, grain: true, embers: true, tilt: true, trail: false, click: true }, amt: { scan: 0, grain: 1.2, embers: 0.7, tilt: 0.6, glow: 0.8 } }],
+    ["Vaporwave", "retro sunset grid in pink and violet", { accent: ["#ff4fa3", "#7a5cff", "#ffe66d"], background: "grid", bgs: {},
+      style: { card: "soft", corners: false, avatar: "circle", ring: "spin", name: "gradient", links: "outline", socials: "square", border: "flow", rCard: 6, rBtn: 4, rAv: 50, nameFont: "Righteous", bodyFont: "Space Mono", cursor: "diamond", intro: "bar", enter: "zoom", particles: "sparkles" },
+      fx: { scan: true, grain: false, embers: true, tilt: true, trail: true, click: true }, amt: { scan: 0.6, grain: 0, embers: 0.8, tilt: 1, glow: 1.2 } }],
+    ["Cotton candy", "a light, soft card with pastels, hearts and round corners", { accent: ["#ffb3d9", "#b5d8ff", "#fff7fb"], background: "mesh", bgs: { mesh: { vignette: 0.1 } },
+      style: { card: "paper", corners: false, avatar: "circle", ring: "solid", name: "shadow", links: "plain", socials: "square", border: "none", rCard: 34, rBtn: 18, rAv: 50, nameFont: "Fredoka", bodyFont: "Quicksand", cursor: "heart", intro: "welcome", enter: "pop", particles: "hearts" },
+      fx: { scan: false, grain: false, embers: true, tilt: true, trail: true, click: true }, amt: { scan: 0, grain: 0, embers: 1, tilt: 1, glow: 1 } }],
+  ];
+
   // ── loading a setup: choose which parts of it to take ─────
   // Each part is some top-level settings plus some keys inside style / show.
   const SETUP_PARTS = [
@@ -1999,7 +2229,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ["card", "Card style", "card, corners, picture shape, ring, name effect, buttons, border", { style: ["card", "corners", "avatar", "ring", "name", "links", "socials", "border", "glitch", "rCard", "rBtn", "rAv"] }],
     ["fonts", "Fonts", "name font and text font", { style: ["nameFont", "bodyFont"] }],
     ["bg", "Background", "the effect, its sliders and the picture behind it", { top: ["background", "bgs", "tune", "bgImage"] }],
-    ["fx", "Effects and cursor", "scanlines, grain, embers, tilt, glow, sparks and the cursor", { top: ["fx", "amt"], style: ["cursor"] }],
+    ["fx", "Effects and cursor", "scanlines, grain, particles, tilt, glow, sparks and the cursor", { top: ["fx", "amt"], style: ["cursor", "particles"] }],
     ["intro", "Intro and entrance", "intro animation, click to enter, how the card appears", { top: ["boot", "enterText"], style: ["intro", "enter"], show: ["enter"] }],
     ["act", "Discord activity panel", "its own style, corners and colour", { style: ["act", "rAct", "actStripe", "actColor"] }],
     ["show", "What's shown", "which cards and parts are switched on", { show: ["uid", "clock", "avatar", "handle", "bio", "badges", "socials", "links", "player", "views", "presence", "lyrics"] }],
@@ -2252,10 +2482,11 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       return d;
     },
     enter: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-card pv-card-glass pv-enter pv-enter-${v}`)); return d; },
+    particles: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-part pv-part-${v}`, { embers: "· ∙ ·", sparkles: "✦ ✧", bubbles: "○ ◦", petals: "❀", ash: "· ˙", hearts: "♥ ♡" }[v])); return d; },
     act: (v) => PREVIEW.card(v === "same" ? ((P.style || {}).card || "glass") : v),
     intro: (v) => {
       const d = el("div", "pv-stage");
-      d.append(el("div", `pv-intro pv-intro-${v}`, { terminal: "> ok", decode: "a#f?", type: "@af_", bar: "", hex: "4F A2", glitch: "AFKP", matrix: "ｱ01ｦ", scan: "", none: "off" }[v]));
+      d.append(el("div", `pv-intro pv-intro-${v}`, { terminal: "> ok", decode: "a#f?", type: "@af_", bar: "", hex: "4F A2", glitch: "AFKP", matrix: "ｱ01ｦ", scan: "", welcome: "hi ♡", blocks: "▮▮▯", bubbles: "○ °", candle: "†", none: "off" }[v]));
       return d;
     },
   };
@@ -2419,7 +2650,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         }, "https://soundcloud.com/artist/track");
         scStatus = (msg, problem) => { scNote.textContent = msg; scNote.classList.toggle("bad", !!problem); };
         scInfo = (snd) => { P.music.title = snd.title || ""; P.music.artist = (snd.user && snd.user.username) || ""; scNote.classList.remove("bad"); scNote.textContent = `Loaded ${P.music.title}.`; changed(); };
-        const scBox = el("div", "sub"); scBox.append(row("SoundCloud track link", scIn), scNote);
+        const scBox = el("div", "sub");
+        scBox.append(row("SoundCloud track link", scIn), scNote, group("Search SoundCloud", scSearchBox(() => P.music.title, (t) => { scIn.value = t.url; scIn.dispatchEvent(new Event("input", { bubbles: true })); })));
         // their own file
         const up = upload("Upload a song", "audio/*", async (f, note) => {
           if (f.size > 20 * 1024 * 1024) { note.textContent = "Too large — the limit is 20 MB."; return; }
@@ -2728,6 +2960,35 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     });
     const sty = () => (P.style = P.style || clone(DEFAULTS.style));
     const opt = pickTiles;
+    // saved colourways: your own colour sets, kept with the page
+    const ways = el("div", "tiles ways"), wayName = el("input"), waySave = el("button", "btn primary", "Save these colours"), wayNote = el("small", "", "");
+    wayName.type = "text"; wayName.placeholder = "name, e.g. midnight pink"; wayName.maxLength = 24; waySave.type = "button";
+    const hexOk = (v) => /^#[0-9a-f]{6}$/i.test(v);
+    const drawWays = () => {
+      const list = (Array.isArray(P.colorways) ? P.colorways : []).filter((w) => w && Array.isArray(w.c) && w.c.length === 3 && w.c.every(hexOk));
+      ways.replaceChildren(...list.map((w) => {
+        const cell = el("div", "way"), b = el("button", "tile"), del = el("button", "way-x", "✕");
+        b.type = "button"; del.type = "button"; del.title = `Delete ${w.name}`; del.setAttribute("aria-label", `Delete ${w.name}`);
+        const sw = el("i"); sw.style.background = `linear-gradient(90deg, ${w.c[0]} 0 45%, ${w.c[1]} 45% 85%, ${w.c[2]} 85%)`;
+        b.append(sw, el("span", "", w.name)); b.setAttribute("aria-pressed", String(same(w.c)));
+        b.addEventListener("click", () => { P.accent = w.c.slice(); pickerEls.forEach((p, i) => (p.value = P.accent[i])); changed(); drawWays(); presets.mark(); });
+        del.addEventListener("click", () => { P.colorways = list.filter((x) => x !== w); changed(); drawWays(); });
+        cell.append(b, del); return cell;
+      }));
+      ways.hidden = !list.length;
+    };
+    waySave.addEventListener("click", () => {
+      const name = wayName.value.trim().replace(/\s+/g, " ");
+      if (!name) { wayNote.textContent = "Give it a name first."; return; }
+      const list = (Array.isArray(P.colorways) ? P.colorways : []).filter((w) => w && typeof w.name === "string");
+      const at = list.findIndex((w) => w.name.toLowerCase() === name.toLowerCase());
+      if (at < 0 && list.length >= 24) { wayNote.textContent = "That's the limit: delete one first."; return; }
+      const entry = { name, c: accent.slice() };
+      if (at >= 0) list[at] = entry; else list.push(entry);
+      P.colorways = list; wayName.value = ""; wayNote.textContent = `Saved “${name}”. Press Save to keep it.`; changed(); drawWays();
+    });
+    wayName.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); waySave.click(); } });
+    drawWays();
     const glitch = el("input"); glitch.type = "color"; glitch.value = /^#[0-9a-f]{6}$/i.test(sty().glitch) ? sty().glitch : DEFAULTS.style.glitch;
     glitch.addEventListener("input", () => { sty().glitch = glitch.value; changed(); });
     const glitchPick = el("label", "pick"); glitchPick.append(glitch, el("span", "", "Glitch colour"));
@@ -2742,8 +3003,14 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const replay = el("button", "btn", "▶ Play it again"); replay.type = "button"; replay.addEventListener("click", replayEnter);
     const playIntro = el("button", "btn", "▶ Play it"); playIntro.type = "button"; playIntro.addEventListener("click", previewIntro);
     const two = (...kids) => { const g = el("div", "toggles"); g.append(...kids); return g; };
+    const styleSearch = el("input"), styleNone = el("p", "muted", "Nothing in Style matches that.");
+    styleSearch.type = "search"; styleSearch.placeholder = "Search styles: font, neon, cursor, bubbles…"; styleSearch.setAttribute("aria-label", "Search styles"); styleSearch.autocomplete = "off";
+    styleNone.hidden = true;
+    const styleBar = el("div", "style-search"); styleBar.append(styleSearch);
     const styleTab = [
-      fold("Colours", true, presets, group("Your own colours", pickers)),
+      styleBar, styleNone,
+      fold("Colours", true, presets, group("Your own colours", pickers),
+        group("Your colourways", ways, pair(wayName, waySave), wayNote, el("small", "", "Saves the three colours above under a name, so you can come back to them. They are kept with this page."))),
       fold("Corners", false, el("p", "muted", "How round things are, whatever style you pick. 0 is sharp."), (() => {
         const box = el("div", "sliders");
         [["rCard", "Card", 0, 48, 1, "px"], ["rBtn", "Buttons and boxes", 0, 32, 1, "px"], ["rAv", "Picture", 0, 50, 1, "%"]]
@@ -2775,10 +3042,42 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       fold("Entrance", false, group("How the card appears after the click", opt("enter", replayEnter)), replay),
       fold("Show or hide", false, el("p", "muted", "Switch off anything you don't want on the page."), grid),
     ];
+    // Typing narrows the tab to the sections and options that mention it, opening them. Clearing puts everything back.
+    const TILE = ".ptile, .ftile, .tile, .way";
+    const runStyleSearch = () => {
+      const q = styleSearch.value.trim().toLowerCase();
+      let any = false;
+      styleTab.filter((f) => f.classList && f.classList.contains("fold")).forEach((f) => {
+        const parts = [...f.querySelectorAll(":scope > .fold-body > *")];
+        if (!q) {
+          f.hidden = false; parts.forEach((p) => { p.hidden = false; p.querySelectorAll(TILE).forEach((t) => (t.hidden = false)); });
+          if (f.dataset.was !== undefined) { f.open = f.dataset.was === "1"; delete f.dataset.was; }
+          return;
+        }
+        const titleHit = f.querySelector("summary").textContent.toLowerCase().includes(q);
+        let hit = titleHit;
+        parts.forEach((p) => {
+          const tiles = [...p.querySelectorAll(TILE)];
+          const hasQ = (n) => n.textContent.toLowerCase().includes(q);
+          let show = titleHit || hasQ(p);
+          if (show && tiles.length && !titleHit) { // the match may be one tile's name rather than the group's label
+            const bare = p.cloneNode(true); bare.querySelectorAll(TILE).forEach((t) => t.remove());
+            const labelHit = hasQ(bare);
+            tiles.forEach((t) => (t.hidden = !(labelHit || hasQ(t))));
+            show = labelHit || tiles.some(hasQ);
+          } else tiles.forEach((t) => (t.hidden = false));
+          p.hidden = !show; if (show) hit = true;
+        });
+        f.hidden = !hit;
+        if (hit) { if (f.dataset.was === undefined) f.dataset.was = f.open ? "1" : "0"; f.open = true; any = true; }
+      });
+      styleNone.hidden = !q || any;
+    };
+    styleSearch.addEventListener("input", runStyleSearch);
 
     // background
     const fxGrid = el("div", "toggles");
-    [["scan", "Scanlines"], ["grain", "Film grain"], ["embers", "Floating embers"], ["tilt", "3D card tilt"]]
+    [["scan", "Scanlines"], ["grain", "Film grain"], ["embers", "Floating particles"], ["tilt", "3D card tilt"]]
       .forEach(([k, label]) => fxGrid.append(toggle(label, () => P.fx[k], (v) => (P.fx[k] = v))));
     const sliders = (key, defs) => {
       const box = el("div", "sliders");
@@ -2842,8 +3141,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const background = [
       section("Effect", sceneTiles),
       tuneBox, imgSec,
-      section("Overlays", fxGrid, sliders("amt", [["scan", "Scanline strength", 0, 3], ["grain", "Grain strength", 0, 3],
-        ["embers", "Ember amount", 0, 3], ["tilt", "Tilt strength", 0, 2], ["glow", "Card glow", 0, 2.5]]), resetAmt),
+      section("Overlays", fxGrid, group("Particle style", opt("particles")), sliders("amt", [["scan", "Scanline strength", 0, 3], ["grain", "Grain strength", 0, 3],
+        ["embers", "Particle amount", 0, 3], ["tilt", "Tilt strength", 0, 2], ["glow", "Card glow", 0, 2.5]]), resetAmt),
     ];
 
     // music
@@ -2917,14 +3216,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       changed();
     };
     const scRow = el("div", "sub");
-    const scFind = text(() => "", () => {}, "song or artist to look for");
-    const scGo = el("button", "btn", "Search on SoundCloud ↗"); scGo.type = "button";
-    const scOpen = () => window.open(`https://soundcloud.com/search/sounds?q=${encodeURIComponent(scFind.value.trim() || P.music.title || "")}`, "_blank", "noopener");
-    scGo.addEventListener("click", scOpen);
-    scFind.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); scOpen(); } });
+    const scPick = (t) => { scIn.value = t.url; scIn.dispatchEvent(new Event("input", { bubbles: true })); };
     const scLink = row("SoundCloud track link", scIn);
     scLink.append(scNote);
-    scRow.append(scLink, group("Don't have the link?", pair(scFind, scGo), el("small", "", "Opens SoundCloud's search in a new tab. Copy the track's link from there and paste it above.")));
+    scRow.append(scLink, group("Search SoundCloud", scSearchBox(() => P.music.title, scPick)));
     if (sc && sc.error) scStatus(sc.error, true);
 
     // lyrics
@@ -3122,10 +3417,20 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     else api(`/api/setups${Q}`, "GET").then((r) => r.json()).then((d) => {
       setups = Array.isArray(d.setups) ? d.setups : []; setupsLoaded = true; setupNote.textContent = ""; drawSetups();
     }).catch(() => (setupNote.textContent = "Could not load setups."));
+    const looksList = el("div", "setups");
+    LOOKS.forEach(([name, blurb, data]) => {
+      const rowEl = el("div", "setup"), info = el("div", "setup-info"), acts = el("div", "setup-acts"), sw = el("i");
+      sw.style.background = `linear-gradient(135deg, ${data.accent[0]}, ${data.accent[1]})`;
+      info.append(el("b", "", name), el("span", "", blurb));
+      const b = el("button", "btn primary", "Load"); b.type = "button";
+      b.addEventListener("click", () => loadSetupDialog({ name, data }, (n) => { if (statusEl) { statusEl.textContent = `loaded ${n} from “${name}” · Save to publish`; statusEl.className = "status-line warn"; } }));
+      acts.append(b); rowEl.append(sw, info, acts); looksList.append(rowEl);
+    });
     const setupTab = [
       el("p", "muted", "A setup remembers everything on the page: picture, name, links, colours, background and its sliders, song and lyrics. When you load one you choose which parts to take. Then press Save to put it live."),
       section("Save", pair(setupName, addSetup), setupNote),
       section("Your setups", setupList),
+      section("Starter looks", el("p", "muted", "Ready-made styles to start from. Pick which parts to take, then tweak and save as your own setup."), looksList),
     ];
 
     // account
