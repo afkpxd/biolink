@@ -1229,3 +1229,26 @@ body.lyric-focus #card-back { opacity: 1; pointer-events: auto; translate: 0 -50
 #card-back:active { scale: .93; }
 .embed #card-back, .joining #card-back { display: none !important; }
 @media (max-width: 1040px) { #card-back { display: none !important; } }
+
+/* ── touch screens: bigger things to press ── */
+@media (pointer: coarse) {
+  #panel .btn, .pop .btn { min-height: 40px; }
+  #panel .btn.icon, .pop .btn.icon { min-width: 40px; min-height: 40px; }
+  .hist-acts .btn { min-height: 40px; padding: 8px 14px; }
+  #panel .tab { padding: 14px 10px; }
+  .fold summary { padding: 15px 12px; }
+  #panel .tg, .pop-item { min-height: 44px; }
+  #panel .tg input { transform: scale(1.15); transform-origin: left center; }
+  #panel input[type="range"] { height: 32px; }
+  #panel .chip { min-height: 38px; }
+  .tile, .ptile, .ftile { min-height: 44px; }
+  .scs-row { padding: 10px; }
+  #card-back { width: 46px; height: 46px; }
+  .news-bar .btn { min-height: 36px; }
+}
+@media (max-width: 480px) {
+  .pop-card { padding: 16px 14px 14px; }
+  .pop-acts { flex-wrap: wrap; }
+  .join-card .btn { width: 100%; }
+  #mini { top: 8px; left: 8px; }
+}
