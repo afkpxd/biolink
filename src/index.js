@@ -209,7 +209,8 @@ async function api(request, env, ctx, url) {
   if (path === "config") {
     if (method === "GET") {
       if (!(await exists(page))) return json({ error: "No such page." }, 404);
-      return json({ user: page, config: await env.KV.get(keyFor(env, "config", page), "json") });
+      const saved = (await env.KV.get(keyFor(env, "config", page), "json")) || {};
+      return json({ user: page, config: { ...saved, ...(await identity(env, page)) } });
     }
     if (method === "PUT") {
       const fail = mayEdit();
@@ -218,7 +219,7 @@ async function api(request, env, ctx, url) {
       const b = await body(MAX_CONFIG_BYTES);
       if (b.tooBig) return json({ error: "Settings are too large (try a smaller picture)." }, 413);
       if (b.bad || !b.value || typeof b.value !== "object" || Array.isArray(b.value)) return json({ error: "Invalid settings." }, 400);
-      await env.KV.put(keyFor(env, "config", page), JSON.stringify(b.value));
+      await env.KV.put(keyFor(env, "config", page), JSON.stringify({ ...b.value, ...(await identity(env, page)) }));
       ctx.waitUntil(sweep(env));
       return json({ ok: true });
     }
@@ -322,6 +323,14 @@ function tempPassword() {
   return out;
 }
 
+// The parts of a page that come from the account and cannot be edited: the username is the
+// page's address, and the UID is the order users joined in (the admin is 1).
+async function identity(env, user) {
+  if (user === adminName(env)) return { username: user, uid: "1" };
+  const rec = (await env.KV.get(`user:${user}`, "json")) || {};
+  return { username: user, uid: String(rec.uid || "") };
+}
+
 // Who the request's login cookie belongs to, or null.
 async function session(request, env) {
   const token = (/(?:^|;\s*)sid=([a-f0-9]{64})/.exec(request.headers.get("cookie") || "") || [])[1];
@@ -358,18 +367,39 @@ async function wordLyrics(title, artist, duration) {
   const tag = (v) => norm((/[(（\[](.*?)[)）\]]/.exec(String(v || "")) || [])[1]);
   const stamp = (ms) => `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${((ms % 60000) / 1000).toFixed(3).padStart(6, "0")}`;
   const credit = /^\s*(作词|作曲|编曲|制作人|混音|母带|录音|监制|出品|发行|lyrics?(\s+by)?|composed(\s+by)?|composer|produced(\s+by)?|producer|written(\s+by)?|arranged(\s+by)?)\s*[:：]/i;
+  // Titles often arrive as file or upload names: "Artist - Song [Official Audio] - CHANNEL".
+  // Strip the noise, then try each " - " piece that is not the artist as the song name.
+  // Only whole phrases, so a song really called "Video Games" keeps its name.
+  const noise = /\bofficial\s+(music\s+)?(audio|video|visuali[sz]er|lyrics?\s*video)\b|\blyrics?\s+video\b|\b(hd|hq|4k)$/gi;
+  const clean = (v) => String(v || "").replace(/[\[(（【][^\])）】]*(official|audio|video|lyric|visuali|hd|hq|4k|explicit|prod)[^\])）】]*[\])）】]/gi, " ")
+    .replace(noise, " ").replace(/\.(mp3|wav|flac|m4a|ogg|opus|aac)$/i, "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
+  const pieces = clean(title).split(/\s+[-–—|]\s+/).map((p) => p.trim()).filter(Boolean);
+  const guesses = [];
+  const add = (t, a) => { if (t && !guesses.some((g) => norm(g.title) === norm(t) && norm(g.artist) === norm(a))) guesses.push({ title: t, artist: a }); };
+  if (artist.trim()) {
+    const who = norm(artist.split(",")[0]);
+    pieces.filter((p) => norm(p) !== who).forEach((p) => add(p, artist));
+  } else if (pieces.length > 1) {
+    add(pieces[1], pieces[0]); add(pieces[0], pieces[1]); // "Artist - Song" is the usual order
+  }
+  add(clean(title), artist);
+  add(title, artist);
   try {
-    const s = await fetch(`https://music.163.com/api/search/get?type=1&limit=10&s=${encodeURIComponent(`${bare(title)} ${artist}`.trim())}`, { headers: ua });
-    const songs = ((await s.json()).result || {}).songs || [];
-    const want = norm(title), who = norm(artist.split(",")[0]);
-    const ranked = songs.map((x) => {
-      const name = norm(x.name), by = norm((x.artists || []).map((a) => a.name).join(" "));
-      const gap = duration ? Math.abs((x.duration || 0) / 1000 - duration) : 0;
-      const score = (name === want ? 3 : name.includes(want) || want.includes(name) ? 1.5 : -5)
-        + (tag(x.name) === tag(title) ? 0.5 : tag(x.name) ? -2 : 0)
-        + (who ? (by.includes(who) ? 2 : -1) : 0) + (duration ? (gap < 3 ? 2 : gap < 8 ? 1 : -1) : 0);
-      return { x, score };
-    }).filter((r) => r.score >= 1.5).sort((a, b) => b.score - a.score).slice(0, 4);
+    let ranked = [];
+    for (const g of guesses.slice(0, 4)) {
+      const s = await fetch(`https://music.163.com/api/search/get?type=1&limit=10&s=${encodeURIComponent(`${bare(g.title)} ${g.artist}`.trim())}`, { headers: ua });
+      const songs = ((await s.json()).result || {}).songs || [];
+      const want = norm(g.title), who = norm(g.artist.split(",")[0]);
+      ranked = songs.map((x) => {
+        const name = norm(x.name), by = norm((x.artists || []).map((a) => a.name).join(" "));
+        const gap = duration ? Math.abs((x.duration || 0) / 1000 - duration) : 0;
+        const score = (name === want ? 3 : name.includes(want) || want.includes(name) ? 1.5 : -5)
+          + (tag(x.name) === tag(g.title) ? 0.5 : tag(x.name) ? -2 : 0)
+          + (who ? (by.includes(who) ? 2 : -1) : 0) + (duration ? (gap < 3 ? 2 : gap < 8 ? 1 : -1) : 0);
+        return { x, score };
+      }).filter((r) => r.score >= 1.5).sort((a, b) => b.score - a.score).slice(0, 4);
+      if (ranked.length) break;
+    }
 
     let plain = null;
     for (const { x } of ranked) {

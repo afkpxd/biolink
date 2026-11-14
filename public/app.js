@@ -38,6 +38,7 @@
   const OWNER = String(window.PROFILE.username || "").toLowerCase();
   const Q = PAGE ? `?u=${encodeURIComponent(PAGE)}` : "";
   let pageName = PAGE || OWNER;
+  let pageUid = null; // set by the server once the page's settings arrive
   const BASE = merge(DEFAULTS, PAGE && PAGE !== OWNER
     ? { ...window.PROFILE, username: PAGE, displayName: PAGE, avatar: "", uid: "", tagline: "", bio: [], location: "",
       badges: [], socials: [], links: [], discordId: "", music: { track: "phonk" } }
@@ -769,7 +770,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   }));
   // Where the current song is, in seconds, for the lyrics. Null when the track has no timeline.
   function songTime() {
-    if (sc) return sc.w ? { t: sc.pos + (sc.paused ? 0 : (performance.now() - sc.at) / 1000), d: sc.dur } : null;
+    // Between SoundCloud's position reports, coast for at most half a second, so the lyrics
+    // stop when the sound does even if the pause was never announced.
+    if (sc) return sc.w ? { t: sc.pos + (sc.paused ? 0 : Math.min(0.5, (performance.now() - sc.at) / 1000)), d: sc.dur } : null;
     if (P.music.track === "custom" && media) return { t: media.currentTime, d: media.duration || 0 };
     return null;
   }
@@ -871,7 +874,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
           w.getCurrentSound((snd) => { if (snd && scInfo) scInfo(snd); });
           if (st.want) w.play();
         });
-        w.bind(E.PLAY_PROGRESS, (e) => { st.pos = (e.currentPosition || 0) / 1000; st.at = performance.now(); st.paused = false; });
+        w.bind(E.PLAY_PROGRESS, (e) => { st.pos = (e.currentPosition || 0) / 1000; st.at = performance.now(); });
         w.bind(E.PLAY, () => mark(true));
         w.bind(E.PAUSE, () => mark(false));
         w.bind(E.FINISH, () => { st.pos = 0; w.seekTo(0); w.play(); }); // loop, like the other tracks
@@ -908,6 +911,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       if (sc) {
         // SoundCloud plays in its own frame; our audio graph stays idle.
         sc.want = on;
+        if (!on) sc.paused = true; // freeze the lyrics at once, without waiting for SoundCloud to confirm
         if (sc.w) { if (on) sc.w.play(); else sc.w.pause(); }
         await ctx.suspend();
       } else if (on) { await ctx.resume(); if (media) await media.play(); }
@@ -1079,6 +1083,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     bg.colors();
   }
   function applyAll() {
+    // The username is the page's address and the UID comes from the account; neither is a setting.
+    P.username = pageName;
+    if (pageUid !== null) P.uid = pageUid;
     applyTheme();
     bg.set(P.background);
     document.body.classList.toggle("no-scan", !P.fx.scan);
@@ -1104,6 +1111,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   // ── load saved settings, then run the splash ──────────────
   const remote = fetch(`/api/config${Q}`).then((r) => r.json()).then((d) => {
     if (d && d.user) pageName = d.user;
+    if (d && d.config && typeof d.config.uid === "string") pageUid = d.config.uid;
     if (d && d.config) { P = merge(BASE, d.config); applyAll(); }
   }).catch(() => {});
 
@@ -1515,11 +1523,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       } catch { note.textContent = "Could not read that image."; }
     });
     const profile = [
-      pair(row("Name", text(() => P.displayName, (v) => (P.displayName = v))),
-        row("Username", text(() => P.username, (v) => (P.username = v.replace(/^@/, ""))))),
+      row("Name", text(() => P.displayName, (v) => (P.displayName = v)), `Shown big on the card. Your username @${pageName} and UID${pageUid ? ` ${pageUid}` : ""} are fixed.`),
       row("Tagline", text(() => P.tagline, (v) => (P.tagline = v), "shown after your @handle")),
-      pair(row("UID tag", text(() => P.uid, (v) => (P.uid = v))),
-        row("Location", text(() => P.location, (v) => (P.location = v)))),
+      row("Location", text(() => P.location, (v) => (P.location = v))),
       group("Picture", avatarUrl, pic),
       row("Bio lines", area(() => (P.bio || []).join("\n"), (v) => (P.bio = lines(v)), "one line per row, typed out in turn")),
       row("Discord ID", text(() => P.discordId, (v) => { P.discordId = v.trim(); loadPresence(); }, "for live presence"), "Needs your account in discord.gg/lanyard"),
@@ -1630,7 +1636,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         if (!r.ok) { note.textContent = d.error || "Upload failed."; return; }
         P.music.src = d.src;
         await normalise(await f.arrayBuffer());
-        P.music.title = f.name.replace(/\.[^.]+$/, "");
+        // "Artist - Song [Official Audio].mp3" → title "Song", artist "Artist"
+        const bits = f.name.replace(/\.[^.]+$/, "").replace(/[\[(][^\])]*(official|audio|video|lyric)[^\])]*[\])]/gi, "").replace(/_/g, " ").split(/\s+[-–—]\s+/).map((b) => b.trim()).filter(Boolean);
+        P.music.title = bits.length > 1 ? bits[1] : bits[0] || f.name;
+        if (bits.length > 1) P.music.artist = artistIn.value = bits[0];
         titleIn.value = P.music.title;
         note.textContent = `Uploaded ${f.name}. Press Save to make it live.`;
         changed();
@@ -1863,7 +1872,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const foot = el("div", "panel-foot");
     const save = el("button", "btn primary", "Save"); save.type = "button";
     const reset = el("button", "btn", "Reset"); reset.type = "button";
-    reset.title = "Back to the values in config.js (still needs Save)";
+    reset.title = "Back to a blank starting page (still needs Save)";
     statusEl = el("p", "status-line", dirty ? "unsaved changes" : "");
     if (dirty) statusEl.classList.add("warn");
     save.addEventListener("click", async () => {
