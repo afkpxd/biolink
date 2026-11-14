@@ -102,8 +102,12 @@ async function serveJoin(request, env, url) {
 
 // Makes an account: reserves the next UID and writes the user and their starting page.
 async function createUser(env, name, password, mustChange) {
-  const uid = (parseInt((await env.KV.get("uidseq")) || "1", 10) || 1) + 1; // the admin is 1
-  await env.KV.put("uidseq", String(uid));
+  // One more than the highest UID in use right now (the admin is 1). Numbers are never filled in
+  // behind the highest, but the top one comes back if that account is deleted.
+  const { keys } = await env.KV.list({ prefix: "user:" });
+  let top = 1;
+  for (const k of keys) { const u = await env.KV.get(k.name, "json"); if (u && Number(u.uid) > top) top = Number(u.uid); }
+  const uid = top + 1;
   const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
   await env.KV.put(`user:${name}`, JSON.stringify({ name, uid, salt, hash: await hashPassword(password, salt), mustChange, sv: 1, created: Date.now() }));
   await env.KV.put(`config:${name}`, JSON.stringify({ username: name, displayName: name, uid: String(uid) }));
