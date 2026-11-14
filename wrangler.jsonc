@@ -20,7 +20,7 @@
   // slash-command bot check that requests really come from Discord. It is public, not a secret.
   // DISCORD_CLIENT_ID is the Client ID of your Discord application (see the README, Discord).
   // Its secret goes in with:  npx wrangler secret put DISCORD_CLIENT_SECRET
-  "vars": { "ADMIN_USER": "afkp", "DISCORD_CLIENT_ID": "1571170604735008788", "DISCORD_PUBLIC_KEY": "" }
+  "vars": { "ADMIN_USER": "afkp", "DISCORD_CLIENT_ID": "1571170604735008788", "DISCORD_PUBLIC_KEY": "1fc59cf84c137f50d02546eae3716441bfaeffddc9c7fa6a9fcb578d12eb396e" }
 
   // The admin password is a secret, not config:
   //   npx wrangler secret put ADMIN_PASSWORD
