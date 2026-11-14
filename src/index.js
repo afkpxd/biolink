@@ -391,6 +391,8 @@ async function api(request, env, ctx, url) {
   if (path === "login" && method === "POST") {
     const b = (await body(2000)).value || {};
     const name = String(b.user || "").trim().toLowerCase().replace(/^@/, ""), given = String(b.password || "");
+    const ip = ipOf(request);
+    { const w = Math.max(await rlWait(env, "login", `${ip}|${name}`, 6), await rlWait(env, "loginip", ip, 30)); if (w) return tooMany(w); }
     let ok = false, sv = 0;
     if (name === admin) {
       if (!env.ADMIN_PASSWORD) return json({ error: "ADMIN_PASSWORD is not set on the worker." }, 503);
@@ -404,6 +406,7 @@ async function api(request, env, ctx, url) {
       sv = rec ? rec.sv : 0;
     }
     if (!ok) {
+      await Promise.all([rlHit(env, "login", `${ip}|${name}`, 600), rlHit(env, "loginip", ip, 600)]);
       await new Promise((r) => setTimeout(r, 600)); // slow down guessing
       return json({ error: "Wrong username or password." }, 401);
     }
@@ -424,6 +427,7 @@ async function api(request, env, ctx, url) {
     if (!me) return json({ error: "Log in first." }, 401);
     if (me.admin) return json({ error: "The admin password is set on the worker: npx wrangler secret put ADMIN_PASSWORD" }, 400);
     const b = (await body(2000)).value || {};
+    { const w = await rlWait(env, "pw", me.user, 5); if (w) return tooMany(w); await rlHit(env, "pw", me.user, 3600); }
     const next = String(b.password || "");
     if (next.length < 8 || next.length > 200) return json({ error: "Use at least 8 characters." }, 400);
     const rec = me.rec;
@@ -453,7 +457,9 @@ async function api(request, env, ctx, url) {
     }))).filter((p) => p.uid).sort((x, y) => x.uid - y.uid);
     const adminCfg = (await env.KV.get(keyFor(env, "config", admin), "json")) || {};
     const accent = Array.isArray(adminCfg.accent) && /^#[0-9a-f]{6}$/i.test(adminCfg.accent[0]) ? adminCfg.accent : null;
-    const res = json({ people, accent, host: url.host });
+    const upage = cleanUsersPage(await env.KV.get("userspage", "json"));
+    const shown = people.filter((p) => !upage.hidden.includes(p.username));
+    const res = json({ people: shown, accent, host: url.host, page: upage });
     res.headers.set("cache-control", "public, max-age=30");
     return res;
   }
@@ -570,6 +576,7 @@ async function api(request, env, ctx, url) {
   // ── invites ───────────────────────────────────────────────
   if (path === "invite" && read) {
     const t = String(url.searchParams.get("t") || "");
+    { const ip = ipOf(request), w = await rlWait(env, "invite", ip, 40); if (w) return tooMany(w); await rlHit(env, "invite", ip, 600); }
     const inv = INVITE.test(t) ? await env.KV.get(`invite:${t}`, "json") : null;
     if (!inv || inv.usedBy || inv.exp < Date.now()) {
       await new Promise((r) => setTimeout(r, 400));
@@ -579,6 +586,7 @@ async function api(request, env, ctx, url) {
   }
   if (path === "join" && method === "POST") {
     const b = (await body(2000)).value || {};
+    { const ip = ipOf(request), w = await rlWait(env, "join", ip, 10); if (w) return tooMany(w); await rlHit(env, "join", ip, 3600); }
     const t = String(b.token || ""), name = String(b.name || "").trim().toLowerCase().replace(/^@/, ""), password = String(b.password || "");
     const inv = INVITE.test(t) ? await env.KV.get(`invite:${t}`, "json") : null;
     if (!inv || inv.usedBy || inv.exp < Date.now()) {
@@ -656,7 +664,8 @@ async function api(request, env, ctx, url) {
     if (path === "users" && method === "DELETE") {
       const name = String(url.searchParams.get("name") || "").toLowerCase();
       if (!NAME.test(name) || !(await env.KV.get(`user:${name}`))) return json({ error: "No such user." }, 404);
-      await Promise.all(["user", "config", "setups", "views", "preview", "previewv", "bgthumb", "bgthumbv", "discord", "dtoken", "seen"].map((k) => env.KV.delete(`${k}:${name}`)));
+      await Promise.all(["user", "config", "setups", "views", "preview", "previewv", "bgthumb", "bgthumbv", "discord", "dtoken", "seen", "histidx"].map((k) => env.KV.delete(`${k}:${name}`)));
+      for (const k of (await env.KV.list({ prefix: `hist:${name}:` })).keys) await env.KV.delete(k.name);
       ctx.waitUntil(sweep(env));
       return json({ ok: true });
     }
@@ -682,11 +691,73 @@ async function api(request, env, ctx, url) {
       delete keep.discord; delete keep._own;
       const sy = keep.sync && typeof keep.sync === "object" ? keep.sync : {};
       keep.sync = { pfp: !!sy.pfp, username: !!sy.username, presence: !!sy.presence, decoration: !!sy.decoration };
+      { const w = await rlWait(env, "save", me.user, 120); if (w) return tooMany(w); await rlHit(env, "save", me.user, 3600); }
+      const prev = (await env.KV.get(keyFor(env, "config", page), "json")) || {};
       await env.KV.put(keyFor(env, "config", page), JSON.stringify(keep));
+      ctx.waitUntil(recordHistory(env, page, me.user, prev, keep).catch((e) => console.error(e)));
       ctx.waitUntil(sweep(env));
       return json({ ok: true });
     }
     return json({ error: "Method not allowed." }, 405);
+  }
+
+  // Every save of this page, newest first, and any one of them to look at or bring back. Private to the owner (and the admin).
+  if (path === "history" || path === "history/get") {
+    const fail = mayEdit();
+    if (fail) return fail;
+    if (!(await exists(page))) return json({ error: "No such page." }, 404);
+    const idx = (await env.KV.get(`histidx:${page}`, "json")) || [];
+    if (path === "history") return json({ history: idx.map(({ id, t, by, what }) => ({ id, t, by, what })) });
+    const id = String(url.searchParams.get("id") || "");
+    if (!idx.some((e) => e.id === id)) return json({ error: "That moment isn't in the history any more." }, 404);
+    const packed = await env.KV.get(`hist:${page}:${id}`);
+    if (!packed) return json({ error: "That copy is missing." }, 404);
+    try { return json({ config: JSON.parse(await gunzipB64(packed)) }); } catch { return json({ error: "That copy is damaged." }, 500); }
+  }
+
+  // The admin's settings for the /users page.
+  if (path === "userspage") {
+    if (read) { const r = json({ page: cleanUsersPage(await env.KV.get("userspage", "json")) }); r.headers.set("cache-control", "public, max-age=30"); return r; }
+    if (!me || !me.admin) return json({ error: "Only the admin can change the users page." }, 403);
+    if (method === "PUT") {
+      const b = await body(6000);
+      if (b.bad || b.tooBig || !b.value) return json({ error: "Invalid settings." }, 400);
+      const clean = cleanUsersPage(b.value);
+      await env.KV.put("userspage", JSON.stringify(clean));
+      return json({ ok: true, page: clean });
+    }
+    return json({ error: "Method not allowed." }, 405);
+  }
+
+  // What this page's owner is playing on Steam right now (public: the page's visitors ask for it).
+  if (path === "steam" && read) {
+    if (!env.STEAM_API_KEY) return json({ configured: false });
+    if (!(await exists(page))) return json({ error: "No such page." }, 404);
+    const cfg = (await env.KV.get(keyFor(env, "config", page), "json")) || {};
+    const sid = cfg.steam && /^\d{17}$/.test(String(cfg.steam.id || "")) && cfg.steam.on ? String(cfg.steam.id) : "";
+    if (!sid) return json({ configured: true, on: false });
+    const ck = new Request(`https://steam.cache/${sid}`), hit = await caches.default.match(ck);
+    if (hit) return hit;
+    let out;
+    try {
+      const p = await steamPlayer(env, sid);
+      const gid = p && p.gameid ? String(p.gameid) : "";
+      out = { configured: true, on: true, state: p ? STEAM_STATE[p.personastate] || "online" : "offline",
+        game: gid && /^\d{1,10}$/.test(gid) ? { id: gid, name: String(p.gameextrainfo || "a game").slice(0, 80), img: `https://cdn.cloudflare.steamstatic.com/steam/apps/${gid}/header.jpg` } : null };
+    } catch (e) { console.error(e); return json({ configured: true, on: true, error: true }); }
+    const res = json(out); res.headers.set("cache-control", "public, max-age=40");
+    ctx.waitUntil(caches.default.put(ck, res.clone()));
+    return res;
+  }
+  if (path === "steam/resolve") {
+    const fail = signedIn();
+    if (fail) return fail;
+    if (!env.STEAM_API_KEY) return json({ configured: false });
+    { const w = await rlWait(env, "steamr", me.user, 20); if (w) return tooMany(w); await rlHit(env, "steamr", me.user, 600); }
+    try {
+      const r = await steamResolve(env, url.searchParams.get("q"));
+      return r ? json({ configured: true, ...r }) : json({ configured: true, error: "Couldn't find that Steam profile. Paste its link, or the 17-digit number." }, 404);
+    } catch (e) { console.error(e); return json({ configured: true, error: "Steam didn't answer. Try again in a moment." }, 502); }
   }
 
   // Saved setups: private to the page's owner, so they never travel to visitors.
@@ -756,6 +827,7 @@ async function api(request, env, ctx, url) {
     if (method === "PUT") {
       const fail = signedIn();
       if (fail) return fail;
+      { const w = await rlWait(env, "upload", me.user, 40); if (w) return tooMany(w); await rlHit(env, "upload", me.user, 3600); }
       const type = (request.headers.get("content-type") || "").split(";")[0].trim();
       // No SVG: it can carry scripts, and these files are served from the site's own address.
       if (!type.startsWith(rule.type) || type.includes("svg")) return json({ error: rule.wrong }, 415);
@@ -866,6 +938,7 @@ async function api(request, env, ctx, url) {
     if (!env.SOUNDCLOUD_CLIENT_ID || !env.SOUNDCLOUD_CLIENT_SECRET) return json({ configured: false });
     const q = (url.searchParams.get("q") || "").replace(/\s+/g, " ").trim().slice(0, 120);
     if (q.length < 2) return json({ error: "Type at least two letters." }, 400);
+    { const w = await rlWait(env, "scs", me.user, 20); if (w) return tooMany(w); await rlHit(env, "scs", me.user, 60); }
     try { return json({ configured: true, results: await scSearch(env, q) }); }
     catch (e) { console.error(e); return json({ configured: true, error: "SoundCloud search failed. Try again in a moment." }, 502); }
   }
@@ -878,6 +951,99 @@ async function api(request, env, ctx, url) {
   }
 
   return json({ error: "Not found." }, 404);
+}
+
+// ── rate limits: counted in KV for a window, so they hold across the whole worker ──
+const ipOf = (request) => request.headers.get("cf-connecting-ip") || "local";
+async function rlKey(name, who) { return "rl:" + hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name + "|" + who))).slice(0, 24); }
+// Seconds until this is allowed again; 0 when it is allowed now.
+async function rlWait(env, name, who, max) {
+  const v = await env.KV.get(await rlKey(name, who), "json");
+  return v && v.n >= max && v.until > Date.now() ? Math.max(1, Math.ceil((v.until - Date.now()) / 1000)) : 0;
+}
+async function rlHit(env, name, who, windowSec) {
+  const key = await rlKey(name, who), now = Date.now(), v = await env.KV.get(key, "json");
+  const cur = v && v.until > now ? v : { n: 0, until: now + windowSec * 1000 };
+  cur.n++;
+  await env.KV.put(key, JSON.stringify(cur), { expirationTtl: Math.max(60, Math.ceil((cur.until - now) / 1000)) });
+}
+const tooMany = (secs) => {
+  const r = json({ error: `Too many tries. Please wait ${secs >= 120 ? Math.ceil(secs / 60) + " minutes" : secs + " seconds"} and try again.` }, 429);
+  r.headers.set("retry-after", String(secs));
+  return r;
+};
+
+// ── history: every save keeps a compressed copy of the page, so any moment can be previewed or brought back ──
+const HIST_MAX = 40;
+const stable = (v) => JSON.stringify(v, (k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((y) => [y, x[y]])) : x));
+async function gzipB64(text) { return bytesToB64(await new Response(new Blob([new TextEncoder().encode(text)]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer()); }
+async function gunzipB64(b) { return new Response(new Blob([b64ToBytes(b)]).stream().pipeThrough(new DecompressionStream("gzip"))).text(); }
+// Which parts of the page differ between two saves, in plain words.
+function whatChanged(a, b) {
+  const diff = (x, y) => stable(x) !== stable(y), out = [];
+  const top = (label, keys) => { if (keys.some((k) => diff(a[k], b[k]))) out.push(label); };
+  const sty = (label, keys) => { if (keys.some((k) => diff((a.style || {})[k], (b.style || {})[k]))) out.push(label); };
+  top("picture", ["avatar"]); top("name", ["displayName"]); top("tagline and bio", ["tagline", "bio", "location", "timezone"]);
+  top("links", ["links", "socials"]); top("colours", ["accent", "colorways"]); top("background", ["background", "bgs", "tune", "bgImage"]);
+  top("effects", ["fx", "amt"]); top("song and lyrics", ["music"]); top("what's shown", ["show"]); top("Discord", ["sync", "discordId", "decoration"]); top("Steam", ["steam"]);
+  sty("card style", ["card", "corners", "border", "rCard", "rBtn", "rAv", "avatar", "ring", "react"]);
+  sty("text style", ["name", "nameFont", "bodyFont", "nameFx", "taglineFx", "bioFx"]);
+  sty("buttons", ["links", "socials"]); sty("cursor and particles", ["cursor", "particles"]);
+  sty("intro and entrance", ["intro", "enter"]); sty("activity panel", ["act", "rAct", "actStripe", "actColor"]);
+  return out.length ? out : ["small changes"];
+}
+async function recordHistory(env, page, by, prev, next) {
+  if (stable(prev || {}) === stable(next)) return; // nothing changed
+  const t = new Date().toISOString(), id = Date.now().toString(36);
+  const text = JSON.stringify(next);
+  const files = [...new Set([...text.matchAll(/\/api\/(image|track)\?v=([a-z0-9]+)/g)].map((m) => m[0]))];
+  await env.KV.put(`hist:${page}:${id}`, await gzipB64(text));
+  const idx = (await env.KV.get(`histidx:${page}`, "json")) || [];
+  idx.unshift({ id, t, by, what: prev && Object.keys(prev).length ? whatChanged(prev, next) : ["first save"], files });
+  for (const old of idx.splice(HIST_MAX)) await env.KV.delete(`hist:${page}:${old.id}`);
+  await env.KV.put(`histidx:${page}`, JSON.stringify(idx));
+}
+
+// ── users page settings (the admin's), cleaned to known fields ──
+const USERS_PAGE_DEFAULT = { title: "Users", blurb: "", sort: "uid", layout: "list", cardStyle: "glass", showUid: true, showHandle: true, showPicture: true, showBackground: true, ownColours: true, showCount: true, pinned: [], hidden: [], accent: null };
+function cleanUsersPage(v) {
+  v = v && typeof v === "object" ? v : {};
+  const pick = (x, list, d) => (list.includes(x) ? x : d), bool = (x, d) => (typeof x === "boolean" ? x : d);
+  const names = (a) => (Array.isArray(a) ? [...new Set(a.map((x) => String(x).toLowerCase().trim().replace(/^@/, "")).filter((x) => NAME.test(x)))].slice(0, 100) : []);
+  const D = USERS_PAGE_DEFAULT, hexOk = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
+  return {
+    title: String(v.title == null ? D.title : v.title).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 40) || D.title,
+    blurb: String(v.blurb || "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 140),
+    sort: pick(v.sort, ["uid", "name", "newest"], D.sort), layout: pick(v.layout, ["list", "grid"], D.layout), cardStyle: pick(v.cardStyle, ["glass", "solid", "outline", "bare"], D.cardStyle),
+    showUid: bool(v.showUid, D.showUid), showHandle: bool(v.showHandle, D.showHandle), showPicture: bool(v.showPicture, D.showPicture), showBackground: bool(v.showBackground, D.showBackground),
+    ownColours: bool(v.ownColours, D.ownColours), showCount: bool(v.showCount, D.showCount), pinned: names(v.pinned), hidden: names(v.hidden),
+    accent: Array.isArray(v.accent) && v.accent.length >= 3 && v.accent.slice(0, 3).every(hexOk) ? v.accent.slice(0, 3) : null,
+  };
+}
+
+// ── Steam: what someone is playing right now. The official Web API, with a key set on the worker ──
+const steamApi = (env) => String(env.STEAM_API || "https://api.steampowered.com").replace(/\/$/, "");
+const STEAM_STATE = ["offline", "online", "busy", "away", "snooze", "looking to trade", "looking to play"];
+async function steamPlayer(env, id) {
+  const r = await fetch(`${steamApi(env)}/ISteamUser/GetPlayerSummaries/v2/?${new URLSearchParams({ key: env.STEAM_API_KEY, steamids: id })}`, { headers: { accept: "application/json" } });
+  if (!r.ok) throw new Error(`Steam answered ${r.status}`);
+  const p = (((await r.json()) || {}).response || {}).players;
+  return Array.isArray(p) && p[0] ? p[0] : null;
+}
+// A profile link, a custom name or a 17-digit ID, to the 17-digit ID.
+async function steamResolve(env, q) {
+  q = String(q || "").trim();
+  const m = /steamcommunity\.com\/(profiles|id)\/([^/?#\s]+)/i.exec(q);
+  let id = "", vanity = "";
+  if (m && m[1].toLowerCase() === "profiles") id = m[2]; else if (m) vanity = m[2]; else if (/^\d{17}$/.test(q)) id = q; else if (/^[A-Za-z0-9_-]{2,32}$/.test(q)) vanity = q;
+  if (!id && vanity) {
+    const r = await fetch(`${steamApi(env)}/ISteamUser/ResolveVanityURL/v1/?${new URLSearchParams({ key: env.STEAM_API_KEY, vanityurl: vanity })}`, { headers: { accept: "application/json" } });
+    const d = r.ok ? ((await r.json()) || {}).response || {} : {};
+    id = d.success === 1 ? String(d.steamid || "") : "";
+  }
+  if (!/^\d{17}$/.test(id)) return null;
+  const p = await steamPlayer(env, id);
+  return p ? { id, name: String(p.personaname || "").slice(0, 60), isPublic: p.communityvisibilitystate === 3 } : null;
 }
 
 // ── backups ──
@@ -1214,7 +1380,7 @@ async function sweep(env) {
   try {
     // Every user's settings and setups count as "in use".
     let used = ((await env.KV.get("config")) || "") + ((await env.KV.get("setups")) || "");
-    for (const prefix of ["config:", "setups:"]) {
+    for (const prefix of ["config:", "setups:", "histidx:"]) { // history entries list the uploads they use, so reverting finds them
       const { keys } = await env.KV.list({ prefix });
       for (const k of keys) used += (await env.KV.get(k.name)) || "";
     }

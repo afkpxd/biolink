@@ -1109,3 +1109,86 @@ body[data-ui="light"] #panel .scs-art, body[data-ui="light"] #panel .dpic { back
 @keyframes vt-out { to { opacity: 0; transform: scale(1.025); filter: blur(8px); } }
 @keyframes vt-in { from { opacity: 0; transform: scale(.975); filter: blur(10px); } }
 @media (prefers-reduced-motion: reduce) { @view-transition { navigation: none; } }
+
+/* ── text effects ── */
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -100% 0; } }
+@keyframes wave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.14em); } }
+@keyframes tag-glow { 50% { text-shadow: 0 0 14px var(--c1), 0 0 30px color-mix(in srgb, var(--c1) 60%, transparent); } }
+@keyframes bio-in { from { opacity: 0; transform: translateY(.4em); filter: blur(4px); } }
+/* name: how it moves (glitch is the long-standing one; the others turn the glitch off) */
+body:not([data-name-fx="glitch"]) { --gl: 0; }
+body:not([data-name-fx="glitch"]) .name:is(:hover, .glitch)::before, body:not([data-name-fx="glitch"]) .name:is(:hover, .glitch)::after { opacity: 0; animation: none; }
+body[data-name-fx="shimmer"] .name::before {
+  opacity: 1; -webkit-text-fill-color: transparent; color: transparent; animation: shimmer 3.4s linear infinite;
+  background: linear-gradient(100deg, transparent 38%, rgba(255, 255, 255, .85) 50%, transparent 62%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text;
+}
+body[data-name-fx="wave"] .name .ch { display: inline-block; animation: wave 1.8s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 90ms); }
+body[data-name-fx="wave"] .name::before, body[data-name-fx="wave"] .name::after { display: none; }
+body[data-name-fx="pulse"] .name { transform: translateZ(40px) scale(calc(1 + var(--beat) * .07)); }
+/* tagline */
+body[data-tagline-fx="shimmer"] .handle {
+  background: linear-gradient(100deg, var(--dim) 40%, var(--text) 50%, var(--dim) 60%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text;
+  color: transparent; animation: shimmer 4s linear infinite;
+}
+body[data-tagline-fx="glow"] .handle { animation: tag-glow 2.6s ease-in-out infinite; color: var(--text); }
+body[data-tagline-fx="flicker"] .handle { animation: flicker 3.2s infinite; }
+/* bio */
+body:not([data-bio-fx="typed"]) .caret { display: none; }
+body[data-bio-fx="static"] #typed { white-space: pre-line; }
+#typed.bio-in { display: inline-block; animation: bio-in .6s cubic-bezier(.2, .8, .2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  body[data-name-fx] .name .ch, body[data-name-fx="shimmer"] .name::before, body[data-tagline-fx] .handle, #typed.bio-in { animation: none; }
+  body[data-name-fx="shimmer"] .name::before { opacity: 0; }
+}
+/* previews of those options */
+.pv-fx { font-size: 20px; }
+.pv-fx-glitch { text-shadow: 2px 0 var(--glitch), -2px 0 var(--c1); animation: flicker 2s infinite; }
+.pv-fx-shimmer { background-image: linear-gradient(100deg, var(--c1) 38%, #fff 50%, var(--c1) 62%); background-size: 250% 100%; animation: shimmer 2.2s linear infinite; }
+.pv-fx-wave { animation: wave 1.2s ease-in-out infinite; }
+.pv-fx-pulse { animation: pv-pulse 1.1s ease-in-out infinite; }
+@keyframes pv-pulse { 50% { transform: scale(1.18); } }
+.pv-tag, .pv-bio { font: 800 9.5px var(--mono); color: var(--dim); white-space: nowrap; }
+.pv-tag-shimmer { background: linear-gradient(100deg, var(--dim) 40%, #fff 50%, var(--dim) 60%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 2.2s linear infinite; }
+.pv-tag-glow { color: var(--text); animation: tag-glow 1.6s ease-in-out infinite; }
+.pv-tag-flicker { animation: flicker 1.6s infinite; }
+.pv-tag-typed::after, .pv-bio-typed::after { content: "▌"; color: var(--c1); animation: blink .9s steps(1) infinite; }
+.pv-bio-fade { animation: bio-in 1.6s ease-in-out infinite alternate; }
+.pv-bio-decode { letter-spacing: .1em; animation: flicker 1.4s infinite; }
+/* card reaction to the beat */
+.pv-react { animation: pv-react 1s ease-in-out infinite; }
+.pv-react-off { animation: none; }
+.pv-react-glow { animation-name: pv-react-glow; } .pv-react-bounce { animation-name: pv-react-bounce; } .pv-react-border { animation-name: pv-react-border; } .pv-react-all { animation-name: pv-react-all; }
+@keyframes pv-react { 50% { transform: scale(1.1); } }
+@keyframes pv-react-glow { 50% { box-shadow: 0 0 22px 2px var(--c1); } }
+@keyframes pv-react-bounce { 50% { transform: translateY(-6px); } }
+@keyframes pv-react-border { 50% { border-color: #fff; box-shadow: 0 0 12px var(--c1); } }
+@keyframes pv-react-all { 50% { transform: translateY(-4px) scale(1.07); box-shadow: 0 0 20px 2px var(--c1); border-color: #fff; } }
+/* the card moves with the beat: each mode sets how much of each reaction it uses, and one slider scales them all */
+:root { --react-amt: 1; --r-scale: .014; --r-glow: 90px; --r-lift: 0px; --r-border: 0; }
+body[data-react="off"] { --r-scale: 0; --r-glow: 0px; --r-lift: 0px; --r-border: 0; }
+body[data-react="pulse"] { --r-scale: .05; --r-glow: 40px; --r-lift: 0px; --r-border: 0; }
+body[data-react="glow"] { --r-scale: 0; --r-glow: 170px; --r-lift: 0px; --r-border: 0; }
+body[data-react="bounce"] { --r-scale: .02; --r-glow: 40px; --r-lift: 16px; --r-border: 0; }
+body[data-react="border"] { --r-scale: 0; --r-glow: 50px; --r-lift: 0px; --r-border: 2.4; }
+body[data-react="all"] { --r-scale: .045; --r-glow: 130px; --r-lift: 9px; --r-border: 1.8; }
+.card-wrap { transform: rotateX(var(--rx)) rotateY(var(--ry)) translateY(calc(var(--beat) * var(--r-lift) * var(--react-amt) * -1)) scale(calc(1 + var(--beat) * var(--r-scale) * var(--react-amt))); }
+.card { box-shadow: 0 40px 90px -20px #000, 0 0 calc((30px + var(--beat) * var(--r-glow) * var(--react-amt)) * var(--glow, 1)) -14px var(--c1), inset 0 0 60px -30px var(--c1); }
+.card::before { filter: brightness(calc(1 + var(--beat) * var(--r-border) * var(--react-amt))); }
+/* the name's beat-split follows the glitch setting */
+.name { filter: drop-shadow(calc(var(--beat) * -5px * var(--gl, 1)) 0 0 var(--c1)) drop-shadow(calc(var(--beat) * 5px * var(--gl, 1)) 0 0 var(--glitch, #00e5ff)) drop-shadow(0 0 22px color-mix(in srgb, var(--c1) 75%, transparent)); }
+
+/* ── history ── */
+.hist { display: grid; gap: 8px; }
+.hist-row { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); background: var(--w03); }
+.hist-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.hist-head b { font-size: 12px; }
+.hist-head span { font-size: 10.5px; color: var(--dim); }
+.hist-chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.hist-chip { font-style: normal; font-size: 9.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; padding: 2px 6px; color: var(--c1t, var(--c1)); border: 1px solid color-mix(in srgb, var(--c1) 45%, transparent); }
+.hist-acts { display: flex; gap: 6px; }
+.hist-acts .btn { padding: 6px 12px; font-size: 10px; }
+.hist-banner { padding: 10px 12px; border: 1px solid #ffd23f; background: rgba(255, 210, 63, .1); display: grid; gap: 8px; font-size: 11px; }
+.hist-banner[hidden] { display: none; }
+/* moving from a user's card on /users into their page: the card grows into the page's opening screen */
+#enter { view-transition-name: user-open; }
+::view-transition-group(user-open) { animation-duration: .55s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }

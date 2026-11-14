@@ -20,6 +20,7 @@
 ::view-transition-new(root) { animation: vt-in .5s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes vt-out { to { opacity: 0; transform: scale(1.025); filter: blur(8px); } }
 @keyframes vt-in { from { opacity: 0; transform: scale(.975); filter: blur(10px); } }
+::view-transition-group(user-open) { animation-duration: .55s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
 @media (prefers-reduced-motion: reduce) { @view-transition { navigation: none; } }
   body { overflow-y: auto; cursor: auto; min-height: 100%; }
   a, button { cursor: pointer; }
@@ -29,12 +30,15 @@
       radial-gradient(ellipse at 90% 110%, color-mix(in srgb, var(--c2) 14%, transparent), transparent 55%);
   }
   main { position: relative; z-index: 1; width: min(560px, 100%); margin: 0 auto; padding: 56px 16px 64px; }
+  main.grid { width: min(980px, 100%); }
   header { text-align: center; margin-bottom: 26px; }
   header a.back { display: inline-block; margin-bottom: 18px; font-size: 11px; color: var(--dim); letter-spacing: .12em; transition: color .15s; }
   header a.back:hover { color: var(--c1); }
   h1 { font: 700 clamp(34px, 9vw, 46px)/1.1 var(--display); letter-spacing: -.03em; }
+  .blurb { margin: 8px auto 0; max-width: 40em; font-size: 12.5px; line-height: 1.6; color: var(--dim); }
   .count { margin-top: 6px; font-size: 11.5px; color: var(--dim); letter-spacing: .1em; }
   .list { display: grid; gap: 8px; list-style: none; }
+  main.grid .list { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
   .list a {
     position: relative; overflow: hidden; isolation: isolate;
     display: flex; align-items: center; gap: 14px; padding: 12px 14px;
@@ -42,7 +46,14 @@
     transition: transform .15s, border-color .15s, box-shadow .15s, background .15s;
     animation: fadeup .4s ease both; animation-delay: calc(var(--i, 0) * 35ms);
   }
+  main.grid .list a { flex-direction: column; text-align: center; padding: 22px 14px 18px; gap: 10px; border-left-width: 1px; border-top: 3px solid var(--c1); }
+  main.grid .list a .arrow { display: none; }
   .list a:hover, .list a:focus-visible { transform: translateX(5px); border-color: var(--c1); box-shadow: 0 0 28px -10px var(--c1); background: color-mix(in srgb, var(--c1) 8%, var(--glass)); }
+  main.grid .list a:hover, main.grid .list a:focus-visible { transform: translateY(-4px); }
+  /* the card styles an admin can pick for this page */
+  main[data-card="solid"] .list a { background: #0b0b0f; }
+  main[data-card="outline"] .list a { background: rgba(0, 0, 0, .25); border-color: var(--c1); }
+  main[data-card="bare"] .list a { background: none; border-color: transparent; border-bottom: 1px solid var(--line); }
   /* their background fills the row; a dark wash on top keeps the text readable */
   .list a .bgpic { position: absolute; inset: 0; z-index: -2; background: #050505 center / cover no-repeat; }
   .list a::before {
@@ -50,13 +61,16 @@
     background: linear-gradient(90deg, rgba(4, 4, 6, .7) 0%, rgba(4, 4, 6, .38) 50%, rgba(4, 4, 6, .12) 100%);
     transition: opacity .2s;
   }
+  main.grid .list a::before { background: linear-gradient(180deg, rgba(4, 4, 6, .35), rgba(4, 4, 6, .7)); }
   .list a:hover::before { opacity: .7; }
-  .uid { min-width: 44px; padding: 3px 7px; text-align: center; font-size: 11px; font-weight: 800; color: #000; background: var(--c1); }
+  .uid { min-width: 44px; padding: 3px 7px; text-align: center; font-size: 11px; font-weight: 800; color: var(--on-c1, #000); background: var(--c1); white-space: nowrap; }
   .pic {
     width: 44px; height: 44px; flex: none; border-radius: 50%; display: grid; place-items: center;
     background: #0a0a0a center / cover no-repeat; box-shadow: 0 0 0 1px var(--c1); font: 700 20px var(--display); color: var(--c1);
   }
+  main.grid .pic { width: 64px; height: 64px; font-size: 26px; }
   .who { min-width: 0; flex: 1; }
+  main.grid .who { flex: none; width: 100%; }
   .who { text-shadow: 0 1px 12px rgba(0, 0, 0, .8); }
   .who b { display: block; font: 700 17px/1.2 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who span { display: block; margin-top: 2px; font-size: 11.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -67,10 +81,11 @@
 </style>
 </head>
 <body>
-<main>
+<main id="main">
   <header>
     <a class="back" href="/" id="back">← home</a>
-    <h1>Users</h1>
+    <h1 id="title">Users</h1>
+    <p class="blurb" id="blurb" hidden></p>
     <p class="count" id="count"></p>
   </header>
   <ol class="list" id="list"></ol>
@@ -81,28 +96,47 @@
   const $ = (id) => document.getElementById(id);
   try {
     const d = await (await fetch("/api/directory")).json();
-    const list = $("list");
-    d.people.forEach((p, i) => {
+    const cfg = d.page || {};
+    const list = $("list"), main = $("main");
+    // the admin's settings for this page
+    if (cfg.title) { $("title").textContent = cfg.title; document.title = cfg.title; }
+    if (cfg.blurb) { $("blurb").textContent = cfg.blurb; $("blurb").hidden = false; }
+    main.classList.toggle("grid", cfg.layout === "grid");
+    main.dataset.card = cfg.cardStyle || "glass";
+    if (Array.isArray(cfg.accent)) cfg.accent.forEach((c, k) => document.documentElement.style.setProperty(`--c${k + 1}`, c));
+    else if (Array.isArray(d.accent)) document.documentElement.style.setProperty("--c1", d.accent[0]);
+    let people = d.people.slice();
+    if (cfg.sort === "name") people.sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base" }));
+    else if (cfg.sort === "newest") people.sort((a, b) => b.uid - a.uid);
+    const pinned = Array.isArray(cfg.pinned) ? cfg.pinned : [];
+    people = [...pinned.map((n) => people.find((p) => p.username === n)).filter(Boolean), ...people.filter((p) => !pinned.includes(p.username))];
+    const on = (k) => cfg[k] !== false;
+    people.forEach((p, i) => {
       const li = document.createElement("li"), a = document.createElement("a");
       a.href = p.uid === 1 ? "/" : `/${p.username}`;
       a.style.setProperty("--i", Math.min(i, 20));
-      const uid = document.createElement("span"); uid.className = "uid"; uid.textContent = p.uid;
-      const pic = document.createElement("span"); pic.className = "pic";
+      // the card that is clicked grows into the page's opening screen (browsers that can do page-to-page transitions)
+      a.addEventListener("click", () => { a.style.viewTransitionName = "user-open"; });
+      const uid = document.createElement("span"); uid.className = "uid"; uid.textContent = `UID ${p.uid}`; uid.hidden = !on("showUid");
+      const pic = document.createElement("span"); pic.className = "pic"; pic.hidden = !on("showPicture");
       if (p.avatar) pic.style.backgroundImage = `url("${p.avatar}")`; else pic.textContent = (p.name || p.username)[0];
       const who = document.createElement("span"); who.className = "who";
       const b = document.createElement("b"); b.textContent = p.name;
-      const h = document.createElement("span"); h.textContent = `@${p.username}`;
+      const h = document.createElement("span"); h.textContent = `@${p.username}`; h.hidden = !on("showHandle");
       who.append(b, h);
       const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "↗";
       // their colours, for this row only (the page's own stay as they are everywhere else)
-      if (Array.isArray(p.accent)) p.accent.forEach((c, k) => a.style.setProperty(`--c${k + 1}`, c));
+      if (on("ownColours") && Array.isArray(p.accent)) p.accent.forEach((c, k) => a.style.setProperty(`--c${k + 1}`, c));
       const back = document.createElement("span"); back.className = "bgpic";
-      if (p.bg) back.style.backgroundImage = `url("${p.bg}")`;
-      else if (Array.isArray(p.accent)) back.style.background = `radial-gradient(ellipse at 20% 50%, color-mix(in srgb, ${p.accent[0]} 38%, #050505), #050505 70%), linear-gradient(90deg, #050505, color-mix(in srgb, ${p.accent[1]} 22%, #050505))`;
+      if (on("showBackground")) {
+        if (p.bg) back.style.backgroundImage = `url("${p.bg}")`;
+        else if (on("ownColours") && Array.isArray(p.accent)) back.style.background = `radial-gradient(ellipse at 20% 50%, color-mix(in srgb, ${p.accent[0]} 38%, #050505), #050505 70%), linear-gradient(90deg, #050505, color-mix(in srgb, ${p.accent[1]} 22%, #050505))`;
+      }
       a.append(back, uid, pic, who, arrow);
       li.append(a); list.append(li);
     });
-    $("count").textContent = `${d.people.length} ${d.people.length === 1 ? "page" : "pages"} on ${d.host}`;
+    $("count").textContent = `${people.length} ${people.length === 1 ? "page" : "pages"} on ${d.host}`;
+    $("count").hidden = !on("showCount");
     $("state").hidden = true;
   } catch { $("state").textContent = "Couldn't load the list. Reload to try again."; }
 })();

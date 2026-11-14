@@ -15,13 +15,14 @@
     tune: {}, // older saves kept one tuning for every background; still honoured as a fallback
     bgs: {}, // each background's own slider values, e.g. { veins: { speed: 1.4, thick: 2 } }
     bgImage: { on: false, src: "", dim: 0.6, blur: 0, cover: 2 },
-    amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1 },
+    amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1, react: 1 },
     show: { uid: true, clock: true, avatar: true, handle: true, bio: true, socials: true, links: true, player: true, enter: true, views: true, presence: true, boot: true, lyrics: true },
     socials: [], links: [], discordId: "",
     decoration: "", // a Discord avatar decoration (only ever set by the sync switch)
+    steam: { id: "", name: "", on: false }, // show what is being played on Steam
     sync: { pfp: false, username: false, presence: false, decoration: false }, // what to copy from a linked Discord account; all off by default
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
-      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", intro: "terminal", particles: "embers", act: "same", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
+      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", intro: "terminal", particles: "embers", act: "same", nameFx: "glitch", taglineFx: "plain", bioFx: "typed", react: "soft", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
     colorways: [], // the colour sets this person saved: [{ name, c: [main, secondary, highlight] }]
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
@@ -133,6 +134,11 @@
     enter: [["blur", "Flash"], ["rise", "Rise"], ["drop", "Drop"], ["zoom", "Zoom"], ["flip", "Flip"], ["glitch", "Glitch"], ["spin", "Spin"], ["fade", "Fade"], ["soft", "Soft"], ["pop", "Pop"]],
     // What the floating particles are.
     particles: [["embers", "Embers"], ["sparkles", "Sparkles"], ["bubbles", "Bubbles"], ["petals", "Petals"], ["ash", "Ash"], ["hearts", "Hearts"]],
+    // how the name, the tagline and the bio move, and how the card moves with the beat
+    nameFx: [["glitch", "Glitch"], ["shimmer", "Shimmer"], ["wave", "Wave"], ["pulse", "Beat pulse"], ["none", "Still"]],
+    taglineFx: [["plain", "Plain"], ["shimmer", "Shimmer"], ["glow", "Glow"], ["flicker", "Flicker"], ["typed", "Typed"]],
+    bioFx: [["typed", "Typed"], ["fade", "Fade"], ["decode", "Decode"], ["static", "Still"]],
+    react: [["soft", "Soft"], ["off", "Off"], ["pulse", "Pulse"], ["glow", "Glow"], ["bounce", "Bounce"], ["border", "Border flash"], ["all", "Everything"]],
     // The Discord activity panel's own look ("same" follows the card).
     act: [["same", "Like the card"], ["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["neon", "Neon"], ["soft", "Soft"], ["bare", "No card"]],
     // What plays on the "click to enter" screen before the button appears.
@@ -320,7 +326,68 @@
   // ── render: rebuilds everything that comes from the config ─
   const nameEl = $("name");
   let display = "", titleStr = "", bioKey = null, typeGen = 0, fmt;
-  const setName = (s) => { nameEl.textContent = s; nameEl.dataset.text = s; };
+  const setName = (s) => {
+    nameEl.dataset.text = s;
+    if (document.body.dataset.nameFx === "wave" && !reduced) { // each letter on its own, so they can bob one after another
+      nameEl.textContent = "";
+      [...s].forEach((ch, i) => { const sp = document.createElement("span"); sp.className = "ch"; sp.style.setProperty("--i", i); sp.textContent = ch === " " ? "\u00a0" : ch; nameEl.append(sp); });
+    } else nameEl.textContent = s;
+  };
+
+  // ── text effects: how the name, tagline and bio move ──────
+  const fxKind = (key, d) => { const k = (P.style || {})[key]; return STYLE_OPTS[key].some((o) => o[0] === k) ? k : d; };
+  const bioFxKind = () => fxKind("bioFx", "typed");
+  const tagFxKind = () => fxKind("taglineFx", "plain");
+  // Bio other than typing: lines fade into one another, decode out of noise, or simply all show.
+  function startBio(lines) {
+    const kind = bioFxKind();
+    if (kind === "typed") { startTyping(lines); return; }
+    const gen = ++typeGen, typed = $("typed");
+    typed.textContent = ""; typed.classList.remove("bio-in");
+    if (!lines.length) return;
+    if (kind === "static") { typed.textContent = lines.join("\n"); return; }
+    if (reduced) { typed.textContent = lines[0]; return; }
+    if (kind === "fade") {
+      let i = 0;
+      const show = () => {
+        if (gen !== typeGen) return;
+        typed.classList.remove("bio-in"); void typed.offsetWidth;
+        typed.textContent = lines[i]; typed.classList.add("bio-in");
+        if (lines.length > 1) { i = (i + 1) % lines.length; setTimeout(show, 3600); }
+      };
+      show();
+      return;
+    }
+    (async () => { // decode
+      let li = 0;
+      while (gen === typeGen) {
+        const target = lines[li];
+        for (let f = 0; f <= target.length * 2 + 6 && gen === typeGen; f++) {
+          const solved = Math.floor(f / 2);
+          typed.textContent = [...target].map((ch, i) => (i < solved || ch === " " ? ch : GLYPHS[(Math.random() * GLYPHS.length) | 0])).join("");
+          await sleep(34);
+        }
+        if (gen !== typeGen) return;
+        typed.textContent = target;
+        if (lines.length === 1) return;
+        await sleep(2600); li = (li + 1) % lines.length;
+      }
+    })();
+  }
+  // The handle and tagline line, typed out when that effect is chosen.
+  let handleGen = 0, handleKey = "";
+  function setHandle(text) {
+    const h = $("handle"), kind = tagFxKind(), key = `${kind}|${text}`;
+    if (key === handleKey) return;
+    handleKey = key;
+    const gen = ++handleGen;
+    if (kind === "typed" && !reduced && text) {
+      h.textContent = "";
+      let i = 0;
+      const step = () => { if (gen !== handleGen) return; i++; h.textContent = text.slice(0, i); if (i < text.length) setTimeout(step, 38); };
+      setTimeout(step, 600);
+    } else h.textContent = text;
+  }
 
   function render() {
     const sh = P.show;
@@ -351,7 +418,7 @@
     drawMe();
 
     const handle = [P.username && `@${P.username}`, P.tagline].filter(Boolean).join("  //  ");
-    $("handle").textContent = handle;
+    setHandle(handle);
     $("handle").hidden = !sh.handle || !handle;
 
     const socials = $("socials");
@@ -379,7 +446,8 @@
 
     const lines = (P.bio || []).filter(Boolean);
     $("bio").hidden = !sh.bio || lines.length === 0;
-    if (bioKey !== lines.join("\n")) { bioKey = lines.join("\n"); startTyping(lines); }
+    const bioNow = `${bioFxKind()}|${lines.join("\n")}`;
+    if (bioKey !== bioNow) { bioKey = bioNow; startBio(lines); }
 
     $("player").hidden = !sh.player;
     renderLyrics();
@@ -389,9 +457,12 @@
     $("track-artist").textContent = broken ? sc.error : t ? t.artist : m.track === "off" ? "" : m.artist || "";
     $("track-artist").classList.toggle("bad", !!broken);
     $("enter-text").textContent = P.enterText || "click to enter";
-    if (!sh.presence) { $("activity").hidden = true; $("status").hidden = true; }
+    const wantSteam = steamWanted();
+    if (!sh.presence) { $("status").hidden = true; if (!wantSteam) $("activity").hidden = true; }
     else if (presenceData) drawActivity();
     else if (P.discordId && presenceTimer === null) loadPresence();
+    const sk = wantSteam ? String(P.steam.id) : "";
+    if (sk !== steamKey) { steamKey = sk; loadSteam(); } else if (wantSteam && !sh.presence) drawActivity();
   }
 
   function tick() { if (fmt) $("time").textContent = fmt.format(new Date()); }
@@ -423,7 +494,7 @@
   const GLYPHS = "#$%&@!?/\\<>[]{}=+*^";
   let scrambling = false;
   function scramble() {
-    if (reduced || scrambling) return;
+    if (reduced || scrambling || document.body.dataset.nameFx !== "glitch") return;
     scrambling = true;
     nameEl.classList.add("glitch");
     const target = display;
@@ -503,11 +574,12 @@
 
   // sample: made-up details, to style the panel when there is nothing real to show
   function drawActivity(sample) {
-    const d = sample || presenceData;
-    if (!d || (!sample && !P.show.presence)) return;
-    const acts = Array.isArray(d.activities) ? d.activities : [];
+    const d = sample || (P.show.presence ? presenceData : null);
+    const steam = !sample && steamWanted() && steamData && steamData.game ? steamData : null;
+    if (!d && !steam) { const b = $("activity"); b.replaceChildren(); b.hidden = true; return; }
+    const acts = d && Array.isArray(d.activities) ? d.activities : [];
     // status dot
-    if (!sample) {
+    if (!sample && d) {
       const st = $("status");
       const streaming = acts.some((a) => a.type === 1);
       const kind = streaming ? "streaming" : d.discord_status || "offline";
@@ -536,7 +608,7 @@
       return t;
     };
     // music on Spotify: "playing <song> on Spotify"
-    if (d.listening_to_spotify && d.spotify && d.spotify.song) {
+    if (d && d.listening_to_spotify && d.spotify && d.spotify.song) {
       const sp = d.spotify, ts = sp.timestamps || {};
       cards.push(card(`playing <b>${esc(sp.song)}</b> on Spotify`, sp.album_art_url, "", [`by ${(sp.artist || "").replace(/;/g, ",")}`, sp.album ? `on ${sp.album}` : ""], timer(ts.start, ts.end)));
     }
@@ -545,6 +617,10 @@
       const ts = a.timestamps || {};
       cards.push(card(`${VERB[a.type] || "playing"} <b>${esc(a.name || "")}</b>`, assetUrl(a, "large_image"), assetUrl(a, "small_image"), [a.details, a.state], ts.start || ts.end ? timer(ts.start, ts.end) : null));
     });
+    // a game on Steam, unless Discord already shows the same one
+    if (steam && !acts.some((a) => String(a.name || "").toLowerCase() === String(steam.game.name).toLowerCase())) {
+      cards.push(card(`playing <b>${esc(steam.game.name)}</b> on Steam`, steam.game.img, "", [steam.state && steam.state !== "offline" ? `Steam: ${steam.state}` : ""], null));
+    }
     box.replaceChildren(...cards);
     box.hidden = cards.length === 0;
     tickActivity();
@@ -587,12 +663,30 @@
   async function loadPresence() {
     clearInterval(presenceTimer); presenceTimer = null;
     clearInterval(clockTimer); clockTimer = null;
-    if (!P.discordId || !P.show.presence) { presenceData = null; $("activity").hidden = true; $("status").hidden = true; return; }
+    if (!P.discordId || !P.show.presence) { presenceData = null; $("status").hidden = true; if (steamData) drawActivity(); else $("activity").hidden = true; return; }
     presenceData = null;
     await pullPresence();
     // Lanyard is asked again every 20 seconds, while the page is in view (examples on another page don't poll).
     if (!EMBED) presenceTimer = setInterval(() => { if (!document.hidden && P.discordId) pullPresence(); }, 20000);
     else presenceTimer = 0;
+  }
+
+  // ── Steam: what the page's owner is playing right now (asked of the worker, which asks Steam) ──
+  let steamData = null, steamTimer = null, steamKey = "";
+  const steamWanted = () => !!(P.steam && P.steam.on && /^\d{17}$/.test(String(P.steam.id || "")));
+  async function pullSteam() {
+    try {
+      const r = await fetch(`/api/steam${Q}`);
+      const d = await r.json().catch(() => null);
+      steamData = d && d.on && !d.error ? d : null;
+      drawActivity();
+    } catch {}
+  }
+  function loadSteam() {
+    clearInterval(steamTimer); steamTimer = null;
+    if (!steamWanted() || EMBED) { steamData = null; if (!P.show.presence) $("activity").hidden = true; else drawActivity(); return; }
+    pullSteam();
+    steamTimer = setInterval(() => { if (!document.hidden) pullSteam(); }, 30000);
   }
 
   // ── WebGL backgrounds ─────────────────────────────────────
@@ -1905,6 +1999,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     root.style.setProperty("--scan", amount("amt", "scan"));
     root.style.setProperty("--grain", amount("amt", "grain"));
     root.style.setProperty("--glow", amount("amt", "glow"));
+    root.style.setProperty("--react-amt", amount("amt", "react", 3));
     const blur = tv("blur", 40);
     const pic = $("bgimg");
     pic.hidden = !imageOn();
@@ -2549,7 +2644,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   // Each entry: a settings section, when its items were added, and which items ("*" = the whole section). An item is new for
   // someone while it was added after the last time they opened that section; before they have opened it, after their
   // starting point (everybody 6am on 14 Nov 2026 UTC, except the admin, who only gets what came with the new styles).
-  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z", T_SHARE = "2026-11-14T17:40:00Z";
+  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z", T_SHARE = "2026-11-14T17:40:00Z", T_NEW3 = "2026-11-14T18:30:00Z";
   const NAME_FONTS_NEW = ["Syncopate", "Michroma", "Audiowide", "Bungee", "Fredoka", "Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Cinzel", "Cinzel Decorative", "UnifrakturCook", "Pirata One"];
   const TEXT_FONTS_NEW = ["Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Fredoka", "Cormorant Garamond", "IM Fell English", "Cinzel"];
   const NEWS = [
@@ -2571,11 +2666,15 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ["setups", T_STYLES, ["feat:looks"]],
     ["setups", T_SHARE, ["feat:share"]],
     ["account", T_SHARE, ["feat:uimode"]],
+    ["style.texteffects", T_NEW3, ["*"]],
+    ["style.card", T_NEW3, ["react:soft", "react:off", "react:pulse", "react:glow", "react:bounce", "react:border", "react:all"]],
+    ["discord", T_NEW3, ["feat:steam"]],
+    ["history", T_NEW3, ["feat:history"]],
   ];
   const FOLD_ID = { "Colours": "style.colours", "Card": "style.card", "Name": "style.name", "Text font": "style.text", "Buttons": "style.buttons",
-    "Discord activity": "style.act", "Cursor": "style.cursor", "Intro": "style.intro", "Entrance": "style.entrance" };
+    "Discord activity": "style.act", "Text effects": "style.texteffects", "Cursor": "style.cursor", "Intro": "style.intro", "Entrance": "style.entrance" };
   const PICK_SECTION = { card: "style.card", border: "style.card", name: "style.name", links: "style.buttons", socials: "style.buttons", cursor: "style.cursor",
-    enter: "style.entrance", intro: "style.intro", act: "style.act", particles: "bg" };
+    enter: "style.entrance", intro: "style.intro", act: "style.act", particles: "bg", react: "style.card" };
   const news = { seen: {}, items: new Set(), base: {}, loaded: false, folds: {}, tabs: {}, bar: null, putTimer: 0 };
   // Where "new" starts for this person: the fixed starting point, or the last time they pressed "Clear all new".
   const newsStart = () => { const b = me.admin ? "2026-11-14T16:05:00Z" : "2026-11-14T06:00:00Z", a = news.seen.all; return a && a > b ? a : b; };
@@ -2757,6 +2856,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       return d;
     },
     enter: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-card pv-card-glass pv-enter pv-enter-${v}`)); return d; },
+    nameFx: (v) => el("div", `pv-name pv-fx pv-fx-${v}`, "Aa"),
+    taglineFx: (v) => el("div", `pv-tag pv-tag-${v}`, "@you // hi"),
+    bioFx: (v) => el("div", `pv-bio pv-bio-${v}`, "> hello"),
+    react: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-card pv-card-glass pv-react pv-react-${v}`)); return d; },
     particles: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-part pv-part-${v}`, { embers: "· ∙ ·", sparkles: "✦ ✧", bubbles: "○ ◦", petals: "❀", ash: "· ˙", hearts: "♥ ♡" }[v])); return d; },
     act: (v) => PREVIEW.card(v === "same" ? ((P.style || {}).card || "glass") : v),
     intro: (v) => {
@@ -2978,6 +3081,56 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   }
 
   // ── admin: create users, reset passwords ──────────────────
+  // The admin's controls for the public /users page.
+  function usersPageSection() {
+    const box = el("div"), note = el("small", "", "loading…");
+    box.append(note);
+    fetch("/api/userspage").then((r) => r.json()).then(({ page: u }) => {
+      const cur = JSON.parse(JSON.stringify(u));
+      const text = (label, key, ph, max) => { const i = el("input"); i.type = "text"; i.value = cur[key] || ""; i.placeholder = ph; i.maxLength = max; i.addEventListener("input", () => (cur[key] = i.value)); const l = el("label", "f"); l.append(el("span", "", label), i); return l; };
+      const names = (label, key, ph) => { const i = el("input"); i.type = "text"; i.value = (cur[key] || []).join(", "); i.placeholder = ph; i.addEventListener("input", () => (cur[key] = i.value.split(/[ ,]+/).map((x) => x.replace(/^@/, "").trim().toLowerCase()).filter(Boolean))); const l = el("label", "f"); l.append(el("span", "", label), i); return l; };
+      const chipsRow = (label, key, opts) => {
+        const row = el("div", "f"), chips = el("div", "chips"); row.append(el("span", "", label), chips);
+        opts.forEach(([v, name]) => { const b = el("button", "chip", name); b.type = "button"; b.setAttribute("aria-pressed", String(cur[key] === v)); b.addEventListener("click", () => { cur[key] = v; [...chips.children].forEach((c) => c.setAttribute("aria-pressed", String(c === b))); }); chips.append(b); });
+        return row;
+      };
+      const check = (label, key) => { const l = el("label", "tg"), i = el("input"); i.type = "checkbox"; i.checked = !!cur[key]; i.addEventListener("change", () => (cur[key] = i.checked)); l.append(i, el("span", "", label)); return l; };
+      const grid = el("div", "toggles");
+      grid.append(check("Show the UID", "showUid"), check("Show @username", "showHandle"), check("Show pictures", "showPicture"), check("Show each person's background", "showBackground"),
+        check("Use each person's colours", "ownColours"), check("Show the page count", "showCount"));
+      // colours of the page itself (otherwise the admin's own accent)
+      const own = el("label", "tg"), ownBox = el("input"), pickers = el("div", "pickers"), pickEls = [];
+      ownBox.type = "checkbox"; ownBox.checked = !!cur.accent;
+      own.append(ownBox, el("span", "", "Use my own colours for the page"));
+      ["Main", "Secondary", "Highlight"].forEach((label, i) => {
+        const c = el("input"); c.type = "color"; c.value = (cur.accent || ["#cbd5e1", "#64748b", "#ffffff"])[i];
+        c.addEventListener("input", () => { cur.accent = pickEls.map((p) => p.value); ownBox.checked = true; });
+        const l = el("label", "pick"); l.append(c, el("span", "", label)); pickers.append(l); pickEls.push(c);
+      });
+      ownBox.addEventListener("change", () => { cur.accent = ownBox.checked ? pickEls.map((p) => p.value) : null; });
+      const save = el("button", "btn primary", "Save users page"), view = el("a", "btn", "Open it ↗"), msg = el("small", "", "");
+      save.type = "button"; view.href = "/users"; view.target = "_blank"; view.rel = "noopener";
+      save.addEventListener("click", async () => {
+        msg.className = ""; msg.textContent = "saving…";
+        try {
+          const r = await fetch("/api/userspage", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(cur) });
+          const d = await r.json().catch(() => ({}));
+          msg.className = r.ok ? "good" : "bad"; msg.textContent = r.ok ? "Saved. It can take up to 30 seconds to show for visitors." : d.error || "Could not save.";
+        } catch { msg.className = "bad"; msg.textContent = "Network error."; }
+      });
+      box.replaceChildren(
+        text("Title", "title", "Users", 40), text("Line under the title", "blurb", "optional", 140),
+        chipsRow("Order", "sort", [["uid", "By UID"], ["name", "By name"], ["newest", "Newest first"]]),
+        chipsRow("Layout", "layout", [["list", "List"], ["grid", "Grid"]]),
+        chipsRow("Card style", "cardStyle", [["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["bare", "No card"]]),
+        grid, own, pickers,
+        names("Pinned to the top", "pinned", "usernames, comma separated"), names("Hidden from the page", "hidden", "usernames, comma separated"),
+        pair(save, view), msg,
+      );
+    }).catch(() => { note.className = "bad"; note.textContent = "Could not load the users page settings."; });
+    return box;
+  }
+
   async function buildAdmin() {
     panel.hidden = false;
     panel.replaceChildren();
@@ -3147,6 +3300,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Create an account by hand", pair(nameIn, create), note, handout),
       section("Everyone", list),
       section("Discord bot", botBox),
+      section("Users page", el("p", "muted", "How the public list of everyone's pages looks. Changes can take up to 30 seconds to reach visitors."), usersPageSection()),
       section("Backup", el("p", "muted", "A copy of everything the site stores: accounts (password hashes included), pages, setups, invites and settings. Keep the file private. The full backup also holds every uploaded song and picture, so it can be large."),
         pair(bkLite, bkFull), restoreUp.box,
         el("small", "", "Restoring puts every page, account and setting in the file back, replacing what is there now; anything not in the file is left alone. Logins aren't backed up, so everyone stays logged in only if their session survives. The site's free storage allows about 1,000 writes a day, so a large restore may need a second day.")),
@@ -3158,10 +3312,11 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     draw();
   }
 
-  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["bg", "Background"], ["music", "Music"], ["discord", "Discord"], ["setups", "Setups"], ["account", "Account"]];
+  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["bg", "Background"], ["music", "Music"], ["discord", "Connections"], ["setups", "Setups"], ["history", "History"], ["account", "Account"]];
   let discordNote = ""; // what happened when the visitor came back from Discord
   let activeTab = "profile";
   let setups = [], setupsLoaded = false; // fetched once per login
+  let histPrev = null; // while an older version is being looked at: what to go back to
   // Small CSS sketches of each background, drawn in the current colours.
   const dark = "#050505";
   const SW = {
@@ -3320,10 +3475,14 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       })()),
       fold("Card", false, group("Card style", opt("card")),
         group("Moving border", opt("border"), el("small", "", "Shows on Glass, Solid and Soft cards.")),
-        two(toggle("Corner brackets", () => sty().corners !== false, (v) => (sty().corners = v)), toggle("3D tilt", () => P.fx.tilt, (v) => (P.fx.tilt = v)))),
+        two(toggle("Corner brackets", () => sty().corners !== false, (v) => (sty().corners = v)), toggle("3D tilt", () => P.fx.tilt, (v) => (P.fx.tilt = v))),
+        group("Reacts to the beat", opt("react"), slider("Strength", () => amount("amt", "react", 3), (v) => ((P.amt = P.amt || {}).react = v), 0, 2.5, 0.05),
+          el("small", "", "Follows the music when it plays through the page (the built-in tracks and your uploads). SoundCloud can't be listened to, so it doesn't drive this."))),
       fold("Picture", false, group("Shape", opt("avatar")), group("Ring around it", opt("ring"))),
       fold("Name", false, group("Effect", opt("name")), group("Second colour of the glitch", glitchRow, el("small", "", "The colour that splits off the name on the beat and when you hover it.")), group("Font", fontTiles("nameFont", NAME_FONTS))),
       fold("Text font", false, el("p", "muted", "Used for everything except your name."), fontTiles("bodyFont", BODY_FONTS)),
+      fold("Text effects", false, el("p", "muted", "How your name, tagline and bio move. Not everyone likes the glitch, so the name can be still."),
+        group("Name", opt("nameFx")), group("Tagline", opt("taglineFx")), group("Bio", opt("bioFx"))),
       fold("Buttons", false, group("Link buttons", opt("links")), group("Social icons", opt("socials"))),
       fold("Discord activity", false, el("p", "muted", "The panel beside your card that shows what you're playing or listening to. It has its own look, separate from the card."),
         group("Style", opt("act")),
@@ -3663,6 +3822,32 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       const w = el("div", "sync-row"); w.append(t, el("small", "", hint));
       return w;
     };
+    // Steam: show what you're playing, taken from your public Steam profile
+    const stm = () => (P.steam = P.steam && typeof P.steam === "object" ? P.steam : { id: "", name: "", on: false });
+    const steamNote = el("small", "", stm().id ? `Using ${stm().name || "Steam ID " + stm().id}.` : "");
+    const steamIn = el("input"); steamIn.type = "text"; steamIn.placeholder = "steamcommunity.com/id/you, your custom name, or the 17-digit ID"; steamIn.spellcheck = false;
+    steamIn.value = stm().id ? stm().name || stm().id : "";
+    const steamFind = el("button", "btn", "Find my profile"); steamFind.type = "button";
+    const steamFindIt = async () => {
+      const q = steamIn.value.trim();
+      if (!q) { steamNote.className = "bad"; steamNote.textContent = "Paste your Steam profile link or name first."; return; }
+      steamNote.className = ""; steamNote.textContent = "looking…"; steamFind.disabled = true;
+      try {
+        const r = await fetch(`/api/steam/resolve?q=${encodeURIComponent(q)}`), d = await r.json().catch(() => ({}));
+        if (d.configured === false) { steamNote.className = "bad"; steamNote.textContent = "Steam isn't switched on for this site yet: the admin needs to add a Steam API key (see the README)."; return; }
+        if (!r.ok || d.error) { steamNote.className = "bad"; steamNote.textContent = d.error || "Could not find that profile."; return; }
+        stm().id = d.id; stm().name = d.name; steamIn.value = d.name || d.id;
+        steamNote.className = d.isPublic ? "good" : "bad";
+        steamNote.textContent = d.isPublic ? `Found ${d.name}.` : `Found ${d.name}, but the profile is private. In Steam: Profile → Edit Profile → Privacy Settings → set Game details to Public.`;
+        changed();
+      } catch { steamNote.className = "bad"; steamNote.textContent = "Network error."; }
+      finally { steamFind.disabled = false; }
+    };
+    steamFind.addEventListener("click", steamFindIt);
+    steamIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); steamFindIt(); } });
+    const steamSec = tagFeat(section("Steam", el("p", "muted", "Show the game you are playing on Steam in the activity panel beside your card, only while you are in a game. This needs your Steam game details to be public."),
+      pair(steamIn, steamFind), steamNote,
+      toggle("Show what I'm playing on Steam", () => stm().on, (v) => (stm().on = v))), "discord", "feat:steam");
     const discordTab = [];
     if (D === null) {
       discordTab.push(el("p", "muted", "Loading…"));
@@ -3799,7 +3984,71 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Setup guide", el("p", "muted", "A short walk through name, picture, look and links."), (() => { const b = el("button", "btn", "Run the setup guide"); b.type = "button"; b.addEventListener("click", runWelcome); return b; })()),
     ];
 
-    const content = { profile, links: linkSec, style: styleTab, bg: background, music, discord: discordTab, setups: setupTab, account };
+    discordTab.push(steamSec);
+    // history: every save of this page, so any moment can be looked at or brought back
+    const histList = el("div", "hist"), histNote = el("small", "", "");
+    const histBanner = el("div", "hist-banner");
+    const stampOf = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    const agoOf = (iso) => {
+      const m = (Date.now() - new Date(iso).getTime()) / 60000;
+      if (m < 1) return "just now"; if (m < 60) return `${Math.round(m)} min ago`;
+      const h = m / 60; if (h < 48) return `${Math.round(h)} h ago`; return `${Math.round(h / 24)} days ago`;
+    };
+    const histUrl = (path, extra = "") => `${path}${Q}${extra ? (Q ? "&" : "?") + extra : ""}`;
+    async function snapshotOf(id) {
+      const r = await api(histUrl("/api/history/get", `id=${encodeURIComponent(id)}`), "GET");
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.config) throw new Error(d.error || "Could not load that version.");
+      return d.config;
+    }
+    const drawBanner = () => {
+      histBanner.hidden = !histPrev;
+      if (!histPrev) return;
+      const back = el("button", "btn", "Back to what I had"), keep = el("button", "btn primary", "Keep this version");
+      back.type = "button"; keep.type = "button";
+      back.addEventListener("click", () => { P = fromSaved(histPrev.own); const was = histPrev.dirty; histPrev = null; buildSettings(); applyAll(); dirty = was; });
+      keep.addEventListener("click", () => { const s = document.querySelector("#panel .panel-foot .btn.primary"); if (s) s.click(); });
+      histBanner.replaceChildren(el("p", "", `Previewing the version from ${histPrev.label}. Nothing is saved yet: Keep this version saves it, or go back.`), pair(keep, back));
+    };
+    async function histLoad() {
+      histNote.className = ""; histNote.textContent = "loading…";
+      try {
+        const r = await api(histUrl("/api/history"), "GET"), d = await r.json().catch(() => ({}));
+        if (!r.ok) { histNote.className = "bad"; histNote.textContent = d.error || "Could not load the history."; return; }
+        const list = Array.isArray(d.history) ? d.history : [];
+        histNote.textContent = list.length ? "" : "No saves yet. Each time you press Save, it shows up here.";
+        histList.replaceChildren(...list.map((e, i) => {
+          const row = el("div", "hist-row"), head = el("div", "hist-head"), chips = el("div", "hist-chips"), acts = el("div", "hist-acts");
+          const by = e.by && e.by !== pageName ? ` · by @${e.by}` : "";
+          head.append(el("b", "", stampOf(e.t)), el("span", "", `${agoOf(e.t)}${by}${i === 0 ? " · current" : ""}`));
+          (e.what || []).forEach((w) => chips.append(el("em", "hist-chip", w)));
+          const prev = el("button", "btn", "Preview"), rev = el("button", "btn primary", "Revert");
+          prev.type = "button"; rev.type = "button";
+          if (i === 0) { prev.disabled = rev.disabled = true; }
+          prev.addEventListener("click", async () => {
+            try { const cfg = await snapshotOf(e.id); if (!histPrev) histPrev = { own: ownP(), dirty }; histPrev.label = stampOf(e.t); P = fromSaved(cfg); buildSettings(); changed(); }
+            catch (err) { histNote.className = "bad"; histNote.textContent = err.message; }
+          });
+          rev.addEventListener("click", async () => {
+            if (!confirm(`Bring back the version from ${stampOf(e.t)}? What you have now stays in the history, so you can undo this.`)) return;
+            try {
+              const cfg = await snapshotOf(e.id), r2 = await api(`/api/config${Q}`, "PUT", cfg);
+              if (!r2.ok) throw new Error(((await r2.json().catch(() => ({}))).error) || "Could not save it.");
+              histPrev = null; P = fromSaved(cfg); dirty = false; buildSettings(); applyAll(); savePreview();
+            } catch (err) { histNote.className = "bad"; histNote.textContent = err.message; }
+          });
+          acts.append(prev, rev); row.append(head, chips, acts);
+          return row;
+        }));
+      } catch { histNote.className = "bad"; histNote.textContent = "Network error."; }
+    }
+    drawBanner();
+    const historyTab = [
+      el("p", "muted", "Every time you press Save, a copy of the page is kept here (the last 40). Preview shows one in the editor without saving it. Revert puts it live straight away, and your current page stays in the list, so you can always undo."),
+      histBanner,
+      tagFeat(section("Saved versions", histList, histNote), "history", "feat:history"),
+    ];
+    const content = { profile, links: linkSec, style: styleTab, bg: background, music, discord: discordTab, setups: setupTab, history: historyTab, account };
     if (!content[activeTab]) activeTab = "profile";
     const tabBar = el("div", "tabs"); tabBar.setAttribute("role", "tablist");
     const body = el("div", "panel-body");
@@ -3808,6 +4057,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       activeTab = id;
       // visiting a tab counts as seeing what is new in it; on Style, the folds that are already open
       newsSections.filter((sec) => sec === id).forEach(markSeen);
+      if (id === "history") histLoad();
       if (id === "style") Object.entries(news.folds).forEach(([sec, d]) => { if (d.open) markSeen(sec); });
       [...tabBar.children].forEach((t) => t.setAttribute("aria-selected", String(t.dataset.id === id)));
       Object.entries(panes).forEach(([k, p]) => (p.hidden = k !== id));
@@ -3857,7 +4107,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       statusEl.textContent = "saving…"; statusEl.className = "status-line";
       try {
         const r = await api(`/api/config${Q}`, "PUT", ownP());
-        if (r.ok) { dirty = false; statusEl.textContent = "saved — live for everyone"; statusEl.className = "status-line good"; savePreview(); return; }
+        if (r.ok) { dirty = false; histPrev = null; statusEl.textContent = "saved — live for everyone"; statusEl.className = "status-line good"; savePreview(); return; }
         statusEl.textContent = (await r.json().catch(() => ({}))).error || "Save failed.";
         if (r.status === 401) { me = { user: null }; drawMe(); }
       } catch { statusEl.textContent = "Network error."; }
