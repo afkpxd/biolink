@@ -355,8 +355,40 @@ async function whoAmI(env, me) {
   };
 }
 
+// Turns LRCLIB's "lyricsfile" (a simple YAML list of lines, each with timed words) into enhanced LRC.
+function wordLrc(yaml) {
+  const scalar = (v) => {
+    v = String(v).trim();
+    if (v.startsWith("'") && v.endsWith("'") && v.length >= 2) return v.slice(1, -1).replace(/''/g, "'");
+    if (v.startsWith('"')) { try { return JSON.parse(v); } catch { return v.slice(1, -1); } }
+    return v;
+  };
+  const stamp = (ms) => `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${((ms % 60000) / 1000).toFixed(3).padStart(6, "0")}`;
+  const lines = [];
+  let line = null, word = null;
+  for (const raw of String(yaml).split("\n")) {
+    let m;
+    if ((m = /^- text: (.*)$/.exec(raw))) { line = { text: scalar(m[1]), start: null, words: [] }; lines.push(line); word = null; }
+    else if (!line) continue;
+    else if ((m = /^  start_ms: (\d+)/.exec(raw))) line.start = +m[1];
+    else if ((m = /^  - text: (.*)$/.exec(raw))) { word = { text: scalar(m[1]), start: null }; line.words.push(word); }
+    else if (word && (m = /^    start_ms: (\d+)/.exec(raw))) word.start = +m[1];
+  }
+  const out = [];
+  for (const l of lines) {
+    const ws = l.words.filter((w) => w.start !== null && w.text.trim());
+    if (l.start === null && ws.length) l.start = ws[0].start;
+    if (l.start === null || !l.text.trim()) continue;
+    out.push(ws.length ? `[${stamp(l.start)}] ${ws.map((w) => `<${stamp(w.start)}>${w.text}`).join("")}` : `[${stamp(l.start)}] ${l.text}`);
+  }
+  // Only worth using when most lines really carry word times.
+  const timed = lines.filter((l) => l.words.some((w) => w.start !== null)).length;
+  return out.length > 3 && timed >= out.length * 0.6 ? out.join("\n") : "";
+}
+
 // Finds the best lyrics available for a song, trying several services in turn:
-//   1. NetEase   a time for every word   → "[00:18.94] <00:18.94>We're <00:19.21>no …" (enhanced LRC)
+//   1. LRCLIB    a time for every word, where it has them (open and reliable)
+//   1b. NetEase  a time for every word   → "[00:18.94] <00:18.94>We're <00:19.21>no …" (enhanced LRC)
 //   2. LRCLIB    a time for every line
 //   3. NetEase   a time for every line
 //   4. LRCLIB, then lyrics.ovh   plain text, no times
@@ -397,12 +429,17 @@ async function findLyrics(env, title, artist, duration) {
 
   // A NetEase call, retried while it answers with its "prove you're human" page. Null = still refused.
   let busy = false;
-  const netease = async (u) => {
+  const trace = []; // what each step saw, shown to the owner when word timing is unavailable
+  const netease = async (what, u) => {
     for (let i = 0; i < 3; i++) {
+      let note = "";
       try {
-        const d = await (await fetch(u, { headers: ua })).json();
-        if (d && d.code === 200) return d;
-      } catch {}
+        const r = await fetch(u, { headers: ua });
+        const d = await r.json();
+        if (d && d.code === 200) { trace.push(`${what}: ok`); return d; }
+        note = `http ${r.status}, code ${d && d.code}${d && d.code === -462 ? " (asks for a human check)" : ""}`;
+      } catch (e) { note = `error ${String(e && e.message || e).slice(0, 60)}`; }
+      if (i === 2) trace.push(`${what}: ${note}`);
       await new Promise((r) => setTimeout(r, 350 * (i + 1)));
     }
     busy = true;
@@ -417,18 +454,46 @@ async function findLyrics(env, title, artist, duration) {
     return { x, score };
   }).filter((r) => r.score >= 1.5).sort((a, b) => b.score - a.score);
 
+  // LRCLIB is an open lyrics database. Many songs carry a time for every word (in a "lyricsfile"),
+  // which makes it the first stop; it also answers reliably from Cloudflare, unlike NetEase.
+  let libLine = null, libPlain = null;
+  try {
+    for (const g of guesses) {
+      const q = new URLSearchParams({ track_name: bare(g.title) });
+      if (g.artist) q.set("artist_name", g.artist.split(",")[0].trim());
+      const list = await (await fetch(`https://lrclib.net/api/search?${q}`, { headers: { "user-agent": "biolink (lyrics lookup)" } })).json();
+      const ranked = rank(Array.isArray(list) ? list : [], g, (x) => x.trackName || x.name || "", (x) => x.artistName || "", (x) => x.duration || 0);
+      const wordy = ranked.find((r) => r.x.hasWordSync && r.x.lyricsfile);
+      if (wordy) {
+        const text = wordLrc(wordy.x.lyricsfile);
+        if (text) {
+          trace.push(`LRCLIB: word-timed ${wordy.x.trackName}`);
+          const hit = { title: wordy.x.trackName, artist: wordy.x.artistName, source: "LRCLIB", kind: "word", lyrics: text };
+          await env.KV.put(cacheKey, JSON.stringify(hit), { expirationTtl: 30 * 86400 });
+          return json(hit);
+        }
+      }
+      const timed = ranked.find((r) => r.x.syncedLyrics), plain = ranked.find((r) => r.x.plainLyrics);
+      const as = (r, kind, text) => ({ title: r.x.trackName, artist: r.x.artistName, source: "LRCLIB", kind, lyrics: text });
+      if (timed && !libLine) libLine = as(timed, "line", timed.x.syncedLyrics);
+      if (plain && !libPlain) libPlain = as(plain, "plain", plain.x.plainLyrics);
+      if (libLine) break;
+    }
+  } catch (e) { trace.push(`LRCLIB: ${String(e && e.message || e).slice(0, 60)}`); }
+
   // 1 + 3. NetEase: word times if it has them, otherwise keep its line times as a fallback.
   let neLine = null;
   try {
     let ranked = [];
     for (const g of guesses) {
-      const d = await netease(`https://music.163.com/api/search/get?type=1&limit=10&s=${encodeURIComponent(`${bare(g.title)} ${g.artist}`.trim())}`);
+      const d = await netease(`search "${bare(g.title)}"`, `https://music.163.com/api/search/get?type=1&limit=10&s=${encodeURIComponent(`${bare(g.title)} ${g.artist}`.trim())}`);
       if (!d) break; // refused: more searches would only be refused too
+      if (!((d.result || {}).songs || []).length) trace.push(`search "${bare(g.title)}": no songs`);
       ranked = rank((d.result || {}).songs || [], g, (x) => x.name, (x) => (x.artists || []).map((a) => a.name).join(" "), (x) => (x.duration || 0) / 1000).slice(0, 3);
       if (ranked.length) break;
     }
     for (const { x } of ranked) {
-      const d = await netease(`https://music.163.com/api/song/lyric/v1?id=${x.id}&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0`);
+      const d = await netease(`lyrics for ${x.name}`, `https://music.163.com/api/song/lyric/v1?id=${x.id}&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0`);
       if (!d) break;
       const found = { title: x.name, artist: (x.artists || []).map((a) => a.name).join(", "), source: "NetEase" };
       const lines = [];
@@ -440,6 +505,7 @@ async function findLyrics(env, title, artist, duration) {
         for (let i = 1; i + 2 < parts.length; i += 3) { text += parts[i + 2]; out += `<${stamp(+parts[i])}>${parts[i + 2]}`; }
         if (text.trim() && !credit.test(text)) lines.push(`[${stamp(+m[1])}] ${out.trimEnd()}`);
       }
+      trace.push(`lyrics for ${x.name}: ${lines.length > 3 ? "word-timed" : "no word timing (" + lines.length + " lines)"}`);
       if (lines.length > 3) {
         const hit = { ...found, kind: "word", lyrics: lines.join("\n") };
         await env.KV.put(cacheKey, JSON.stringify(hit), { expirationTtl: 30 * 86400 });
@@ -453,22 +519,6 @@ async function findLyrics(env, title, artist, duration) {
     }
   } catch { busy = true; }
 
-  // 2 + 4. LRCLIB: an open lyrics database with line times for most songs.
-  let libLine = null, libPlain = null;
-  try {
-    for (const g of guesses) {
-      const q = new URLSearchParams({ track_name: bare(g.title) });
-      if (g.artist) q.set("artist_name", g.artist.split(",")[0].trim());
-      const list = await (await fetch(`https://lrclib.net/api/search?${q}`, { headers: { "user-agent": "biolink (lyrics lookup)" } })).json();
-      const ranked = rank(Array.isArray(list) ? list : [], g, (x) => x.trackName || x.name || "", (x) => x.artistName || "", (x) => x.duration || 0);
-      const timed = ranked.find((r) => r.x.syncedLyrics), plain = ranked.find((r) => r.x.plainLyrics);
-      const as = (r, kind, text) => ({ title: r.x.trackName, artist: r.x.artistName, source: "LRCLIB", kind, lyrics: text });
-      if (timed && !libLine) libLine = as(timed, "line", timed.x.syncedLyrics);
-      if (plain && !libPlain) libPlain = as(plain, "plain", plain.x.plainLyrics);
-      if (libLine) break;
-    }
-  } catch {}
-
   let best = libLine || neLine || libPlain;
   // 5. lyrics.ovh: plain text only, as a last resort.
   if (!best) {
@@ -480,8 +530,8 @@ async function findLyrics(env, title, artist, duration) {
       }
     } catch {}
   }
-  if (best) return json({ ...best, busy });
-  return json({ error: busy ? "The lyrics services are busy right now. Try again in a minute." : "No lyrics found for that song.", busy }, busy ? 503 : 404);
+  if (best) return json({ ...best, busy, trace });
+  return json({ error: busy ? "The lyrics services are busy right now. Try again in a minute." : "No lyrics found for that song.", busy, trace }, busy ? 503 : 404);
 }
 
 // Deletes uploads that neither the live settings nor any saved setup still uses.

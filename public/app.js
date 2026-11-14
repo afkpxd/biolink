@@ -2067,7 +2067,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         if (!r.ok) { lyNote.textContent = d.error || "Nothing found. Paste the lyrics and use Tap to sync."; return; }
         const what = { word: "Word-by-word", line: "Line-timed", plain: "Untimed" }[d.kind] || "Lyrics";
         setLyrics(d.lyrics, `${what} lyrics found for ${d.title} — ${d.artist} (from ${d.source}).`
-          + (d.busy && d.kind !== "word" ? " Word timing was unavailable just now; press Find online again in a minute." : "")
+          + (d.kind !== "word" && (d.trace || []).length ? ` Word timing unavailable — ${d.trace.filter((t) => !/: ok$/.test(t)).slice(0, 3).join("; ")}.` : "")
           + (d.kind === "plain" ? " Use Tap to sync to time them." : ""));
       } catch { lyNote.textContent = "Could not reach the lyrics service."; }
     });
