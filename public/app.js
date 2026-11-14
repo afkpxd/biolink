@@ -11,15 +11,15 @@
   const DEFAULTS = {
     username: "", displayName: "", uid: "", avatar: "", tagline: "", bio: [], location: "", timezone: "",
     accent: ["#ff1a3c", "#ff6a00", "#ffffff"], background: "veins",
-    fx: { scan: true, grain: true, embers: true, tilt: true },
+    fx: { scan: true, grain: true, embers: true, tilt: true, trail: true, click: true },
     tune: {}, // older saves kept one tuning for every background; still honoured as a fallback
     bgs: {}, // each background's own slider values, e.g. { veins: { speed: 1.4, thick: 2 } }
     bgImage: { on: false, src: "", dim: 0.6, blur: 0, cover: 2 },
     amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1 },
-    show: { uid: true, clock: true, avatar: true, handle: true, bio: true, socials: true, links: true, player: true, views: true, presence: true, boot: true, lyrics: true },
+    show: { uid: true, clock: true, avatar: true, handle: true, bio: true, socials: true, links: true, player: true, enter: true, views: true, presence: true, boot: true, lyrics: true },
     socials: [], links: [], discordId: "",
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
-      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50 },
+      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
   };
@@ -111,6 +111,8 @@
 
   // ── look: card, picture, name, buttons, fonts, entrance ───
   const STYLE_OPTS = {
+    cursor: [["cross", "Crosshair"], ["dot", "Dot"], ["ring", "Ring"], ["target", "Target"], ["plus", "Plus"], ["diamond", "Diamond"], ["square", "Square"],
+      ["star", "Sparkle"], ["arrow", "Arrow"], ["system", "System"], ["none", "Hidden"]],
     border: [["spin", "Spin"], ["comet", "Comet"], ["dashes", "Dashes"], ["flow", "Flow"], ["pulse", "Pulse"], ["static", "Still"], ["none", "Off"]],
     card: [["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["neon", "Neon"], ["soft", "Soft"], ["bare", "No card"]],
     avatar: [["circle", "Normal"], ["hex", "Hexagon"]],
@@ -673,9 +675,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     }
     root.style.setProperty("--mx", `${((e.clientX - b.left) / b.width) * 100}%`);
     root.style.setProperty("--my", `${((e.clientY - b.top) / b.height) * 100}%`);
-    if (parts.length < 220 && !panel.contains(e.target)) burst(e.clientX, e.clientY, 1, 0.8);
+    if (P.fx.trail !== false && parts.length < 220 && !panel.contains(e.target)) burst(e.clientX, e.clientY, 1, 0.8);
   });
-  addEventListener("pointerdown", (e) => { if (!reduced && !panel.contains(e.target)) burst(e.clientX, e.clientY, 26, 6); });
+  addEventListener("pointerdown", (e) => { if (!reduced && P.fx.click !== false && !panel.contains(e.target)) burst(e.clientX, e.clientY, 26, 6); });
   document.addEventListener("pointerleave", flat);
 
   function burst(x, y, n, speed) {
@@ -1244,12 +1246,34 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     "Hazard": ["#facc15", "#ef4444", "#ffffff"],
     "Ghost": ["#cbd5e1", "#64748b", "#ffffff"],
   };
+  // A cursor drawn as a small SVG in the page's colours. Returns the picture and where its "tip" is.
+  function cursorSvg(kind, c1, c3) {
+    const wrap = (inner, x = 12, y = 12) => ({ x, y, svg: `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>${inner}</svg>` });
+    const dot = `<circle cx='12' cy='12' r='1.5' fill='#fff'/>`;
+    switch (kind) {
+      case "dot": return wrap(`<circle cx='12' cy='12' r='5' fill='${c1}' stroke='#fff' stroke-width='1.5'/>`);
+      case "ring": return wrap(`<circle cx='12' cy='12' r='8' fill='none' stroke='${c1}' stroke-width='2'/>${dot}`);
+      case "target": return wrap(`<circle cx='12' cy='12' r='9' fill='none' stroke='${c1}' stroke-width='2'/><circle cx='12' cy='12' r='2.6' fill='${c3}'/>`);
+      case "plus": return wrap(`<path d='M12 3v18M3 12h18' stroke='${c1}' stroke-width='2.4' stroke-linecap='round'/>${dot}`);
+      case "diamond": return wrap(`<path d='M12 2 22 12 12 22 2 12Z' fill='none' stroke='${c1}' stroke-width='2' stroke-linejoin='round'/>${dot}`);
+      case "square": return wrap(`<rect x='4' y='4' width='16' height='16' fill='none' stroke='${c1}' stroke-width='2'/>${dot}`);
+      case "star": return wrap(`<path d='M12 1 14.600 9.400 23 12 14.600 14.600 12 23 9.400 14.600 1 12 9.400 9.400Z' fill='${c1}' stroke='#fff' stroke-width='1' stroke-linejoin='round'/>`);
+      case "arrow": return wrap(`<path d='M3.500 2.500v17l4.600-4.200 3.400 6.700 2.700-1.300-3.300-6.700h6.600Z' fill='${c1}' stroke='#fff' stroke-width='1.300' stroke-linejoin='round'/>`, 3, 2);
+      default: return wrap(`<g stroke='${c1}' stroke-width='2'><path d='M12 1v7M12 16v7M1 12h7M16 12h7'/></g>${dot}`);
+    }
+  }
+  const cursorCss = (kind, c1, c3) => {
+    if (kind === "system") return "auto";
+    if (kind === "none") return "none";
+    const c = cursorSvg(kind, c1, c3);
+    return `url("data:image/svg+xml,${encodeURIComponent(c.svg)}") ${c.x} ${c.y}, crosshair`;
+  };
   function applyTheme() {
     const ok = (c, d) => (/^#[0-9a-f]{6}$/i.test(c) ? c : d);
     accent = [0, 1, 2].map((i) => ok((P.accent || [])[i], DEFAULTS.accent[i]));
     accent.forEach((c, i) => root.style.setProperty(`--c${i + 1}`, c));
-    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><g stroke='${accent[0]}' stroke-width='2'><path d='M12 1v7M12 16v7M1 12h7M16 12h7'/></g><circle cx='12' cy='12' r='1.5' fill='#fff'/></svg>`;
-    root.style.setProperty("--cursor", `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, crosshair`);
+    const ck = (P.style || {}).cursor;
+    root.style.setProperty("--cursor", cursorCss(STYLE_OPTS.cursor.some((o) => o[0] === ck) ? ck : "cross", accent[0], accent[2]));
     grad = vc.createLinearGradient(0, 0, 0, viz.height); // bright at the tips, main colour at the middle
     grad.addColorStop(0, accent[2]); grad.addColorStop(0.5, accent[0]); grad.addColorStop(1, accent[2]);
     bg.colors();
@@ -1295,7 +1319,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     // (browsers only allow sound to start during a click).
     if (P.music.track === "soundcloud") { initAudio(); loadTrack(); }
     const boot = $("boot");
-    if (!reduced && P.show.boot) {
+    if (!reduced && P.show.boot && P.show.enter !== false) {
       for (const line of P.boot || []) {
         const row = el("div", "", `> ${line}`);
         boot.append(row);
@@ -1304,15 +1328,26 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         await sleep(90);
       }
     } else boot.hidden = true;
+    if (P.show.enter === false) { enterNow(false); return; } // no splash: show the page straight away
     $("enter").classList.add("ready");
   })();
 
-  $("enter").addEventListener("click", (e) => {
+  function enterNow(clicked, x, y) {
+    if (document.body.classList.contains("entered")) return;
     document.body.classList.add("entered");
-    if (!reduced) burst(e.clientX || innerWidth / 2, e.clientY || innerHeight / 2, 80, 9);
+    if (!reduced && clicked) burst(x || innerWidth / 2, y || innerHeight / 2, 80, 9);
     scramble();
-    setPlaying(true);
-  }, { once: true });
+    if (clicked) { setPlaying(true); return; }
+    // Browsers refuse to start sound until the visitor does something, so with no splash
+    // the music starts on their first click or key press on the page.
+    const start = (e) => {
+      if (e.target && e.target.closest && e.target.closest("#panel, #dock, #mini, #play, #me")) return;
+      removeEventListener("pointerdown", start, true); removeEventListener("keydown", start, true);
+      if (!playing) setPlaying(true);
+    };
+    addEventListener("pointerdown", start, true); addEventListener("keydown", start, true);
+  }
+  $("enter").addEventListener("click", (e) => enterNow(true, e.clientX, e.clientY), { once: true });
 
   // ── account: who is logged in ─────────────────────────────
   const mayEdit = () => !!me.user && !me.mustChange && (me.admin || me.user === pageName);
@@ -1616,6 +1651,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     name: (v) => el("div", `pv-name pv-name-${v}`, "Aa"),
     links: (v) => { const d = el("div", `pv-link pv-link-${v}`); d.append(el("i"), el("span", "", "Link")); return d; },
     socials: (v) => { const d = el("div", `pv-soc pv-soc-${v}`); d.append(el("i")); return d; },
+    cursor: (v) => {
+      const d = el("div", "pv-cursor");
+      if (v === "none") { d.append(el("span", "", "off")); return d; }
+      const img = new Image(); img.alt = "";
+      img.src = v === "system"
+        ? `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M3.500 2.500v17l4.600-4.200 3.400 6.700 2.700-1.300-3.300-6.700h6.600Z' fill='#fff' stroke='#000' stroke-width='1.300' stroke-linejoin='round'/></svg>")}`
+        : `data:image/svg+xml,${encodeURIComponent(cursorSvg(v, accent[0], accent[2]).svg)}`;
+      d.append(img);
+      return d;
+    },
     enter: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-card pv-card-glass pv-enter pv-enter-${v}`)); return d; },
   };
   const pickTiles = (key, after) => {
@@ -1894,7 +1939,13 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       fold("Name", false, group("Effect", opt("name")), group("Second colour of the glitch", glitchRow, el("small", "", "The colour that splits off the name on the beat and when you hover it.")), group("Font", fontTiles("nameFont", NAME_FONTS))),
       fold("Text font", false, el("p", "muted", "Used for everything except your name."), fontTiles("bodyFont", BODY_FONTS)),
       fold("Buttons", false, group("Link buttons", opt("links")), group("Social icons", opt("socials"))),
+      fold("Cursor", false, group("Cursor style", opt("cursor")),
+        two(toggle("Sparkle trail behind the cursor", () => P.fx.trail !== false, (v) => (P.fx.trail = v)),
+          toggle("Sparks when you click", () => P.fx.click !== false, (v) => (P.fx.click = v))),
+        el("small", "", "Hidden removes the cursor entirely, which pairs well with the trail.")),
       fold("Entrance", false, group("How the card appears after the click", opt("enter", replayEnter)), replay,
+        toggle("“Click to enter” screen", () => P.show.enter !== false, (v) => (P.show.enter = v)),
+        el("small", "", "Off shows your page straight away. Music then starts on the visitor's first click, since browsers block sound until they act."),
         toggle("Terminal intro before entering", () => P.show.boot, (v) => (P.show.boot = v))),
       fold("Show or hide", false, el("p", "muted", "Switch off anything you don't want on the page."), grid),
     ];

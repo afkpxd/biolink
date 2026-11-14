@@ -16,7 +16,7 @@ window.PROFILE = {
   accent: ["#ff1a3c", "#ff6a00", "#ffffff"], // main, secondary, highlight
   // veins | nebula | smoke | magma | storm | silk | ink | web | caustics | galaxy | eclipse | rain | clouds | void
   background: "veins",
-  fx: { scan: true, grain: true, embers: true, tilt: true },
+  fx: { scan: true, grain: true, embers: true, tilt: true, trail: true, click: true },
   // Each background keeps its own slider values, set from the settings panel,
   // e.g. { veins: { speed: 1.4, thick: 2 } }. Empty = defaults.
   bgs: {},
@@ -27,11 +27,11 @@ window.PROFILE = {
 
   // The look of the card. Every option is listed in settings → Style.
   style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
-    nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50 },
+    nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
 
   // Which cards are visible.
   show: {
-    uid: true, clock: true, avatar: true, handle: true, bio: true,
+    uid: true, clock: true, avatar: true, handle: true, bio: true, enter: true,
     socials: true, links: true, player: true, views: true, presence: true, boot: true,
   },
 
