@@ -91,7 +91,7 @@ body.entered .card-wrap {
 .card {
   position: relative;
   padding: 20px 24px;
-  border-radius: 4px;
+  border-radius: var(--r-card, 4px);
   background: var(--glass);
   backdrop-filter: blur(14px) saturate(1.3);
   -webkit-backdrop-filter: blur(14px) saturate(1.3);
@@ -138,18 +138,18 @@ body.entered .card-wrap {
   transform: translateZ(50px) scale(calc(1 + var(--beat) * .07));
 }
 .avatar-ring {
-  position: absolute; inset: -4px; border-radius: 50%;
+  position: absolute; inset: -4px; border-radius: var(--r-av, 50%);
   background: conic-gradient(from var(--ang), var(--c1), #000 30%, var(--c2) 50%, #000 70%, var(--c1));
   animation: spin 2.5s linear infinite;
   filter: blur(calc(3px + var(--beat) * 14px));
 }
 .avatar-dash {
-  position: absolute; inset: -13px; border-radius: 50%;
+  position: absolute; inset: -13px; border-radius: var(--r-av, 50%);
   border: 1px dashed color-mix(in srgb, var(--c1) 70%, transparent);
   animation: rot 14s linear infinite reverse;
 }
 .avatar {
-  position: absolute; inset: 0; border-radius: 50%;
+  position: absolute; inset: 0; border-radius: var(--r-av, 50%);
   background: #0a0a0a center/cover no-repeat;
   border: 3px solid #050505;
   display: grid; place-items: center;
@@ -198,7 +198,7 @@ body.entered .card-wrap {
 /* ── discord presence ───────────────────────── */
 .presence {
   display: flex; align-items: center; gap: 10px; text-align: left;
-  margin-top: 14px; padding: 10px 12px; border-radius: 2px;
+  margin-top: 14px; padding: 10px 12px; border-radius: var(--r-btn, 2px);
   background: rgba(255, 255, 255, .03); border: 1px solid var(--line); border-left: 2px solid var(--c1); font-size: 12px;
 }
 .presence img { width: 38px; height: 38px; object-fit: cover; }
@@ -208,7 +208,7 @@ body.entered .card-wrap {
 /* ── socials + links ────────────────────────── */
 .socials { display: flex; justify-content: center; gap: 8px; margin: 16px 0 14px; flex-wrap: wrap; transform: translateZ(24px); }
 .socials a {
-  width: 44px; height: 44px; border-radius: 2px; display: grid; place-items: center;
+  width: 44px; height: 44px; border-radius: var(--r-btn, 2px); display: grid; place-items: center;
   background: rgba(255, 255, 255, .04); border: 1px solid var(--line);
   transition: transform .15s cubic-bezier(.2, .9, .2, 1.6), background .12s, box-shadow .15s, border-color .12s;
 }
@@ -224,7 +224,7 @@ body.entered .card-wrap {
 .link {
   position: relative; overflow: hidden; isolation: isolate;
   display: flex; align-items: center; gap: 12px; text-align: left;
-  padding: 10px 14px; border-radius: 2px;
+  padding: 10px 14px; border-radius: var(--r-btn, 2px);
   background: rgba(255, 255, 255, .035); border: 1px solid var(--line); border-left: 3px solid var(--c1);
   transition: transform .15s, color .15s, box-shadow .15s;
 }
@@ -234,7 +234,7 @@ body.entered .card-wrap {
 }
 .link:hover, .link:focus-visible { transform: translateX(5px); color: #000; box-shadow: 0 0 30px -8px var(--c1); }
 .link:hover::before, .link:focus-visible::before { transform: translateX(0) skewX(0) scaleX(1.2); }
-.link .ico { width: 34px; height: 34px; flex: none; display: grid; place-items: center; background: rgba(255, 255, 255, .06); }
+.link .ico { border-radius: calc(var(--r-btn, 2px) * .6); width: 34px; height: 34px; flex: none; display: grid; place-items: center; background: rgba(255, 255, 255, .06); }
 .link b { display: block; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: .1em; }
 .link span.sub { color: var(--dim); font-size: 11px; transition: color .15s; }
 .link:hover span.sub { color: rgba(0, 0, 0, .7); }
@@ -244,10 +244,11 @@ body.entered .card-wrap {
 /* ── player ─────────────────────────────────── */
 .player {
   display: flex; align-items: center; gap: 12px; margin-top: 14px;
-  padding: 10px 12px; border-radius: 2px;
+  padding: 10px 12px; border-radius: var(--r-btn, 2px);
   background: rgba(0, 0, 0, .5); border: 1px solid var(--line);
 }
 #play {
+  border-radius: calc(var(--r-btn, 2px) * .6);
   width: 38px; height: 38px; flex: none; display: grid; place-items: center;
   background: var(--c1); color: #000;
   box-shadow: 0 0 calc(8px + var(--beat) * 30px) -2px var(--c1);
@@ -260,7 +261,6 @@ body.playing #play .i-pause { display: block; }
 .track b { display: block; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .track span { display: block; font-size: 10px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #viz { width: 80px; height: 36px; flex: none; }
-#vol { width: 62px; flex: none; }
 
 /* ── lyrics: one big line at a time, built word by word ── */
 #stage { align-content: center; }
@@ -554,17 +554,13 @@ body[data-card="neon"] .card {
   border: 2px solid var(--c1);
   box-shadow: 0 0 calc((26px + var(--beat) * 70px) * var(--glow, 1)) var(--c1), inset 0 0 40px -12px var(--c1), 0 40px 90px -20px #000;
 }
-body[data-card="soft"] .card { border-radius: 24px; background: rgba(18, 18, 24, .64); box-shadow: 0 30px 80px -20px #000, 0 0 calc(44px * var(--glow, 1)) -18px var(--c1); }
-body[data-card="soft"] :is(.presence, .link, .player, .socials a) { border-radius: 12px; }
-body[data-card="soft"] .link .ico, body[data-card="soft"] #play { border-radius: 8px; }
+body[data-card="soft"] .card { background: rgba(18, 18, 24, .64); box-shadow: 0 30px 80px -20px #000, 0 0 calc(44px * var(--glow, 1)) -18px var(--c1); }
 body[data-card="bare"] .card { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
 body:is([data-card="outline"], [data-card="neon"], [data-card="bare"]) .card::before,
 body:is([data-card="soft"], [data-card="bare"]) .corner,
 body[data-card="bare"] .glare { display: none; }
 
 /* ── picture ── */
-body[data-avatar="rounded"] :is(.avatar, .avatar-ring, .avatar-dash) { border-radius: 26%; }
-body[data-avatar="square"] :is(.avatar, .avatar-ring, .avatar-dash) { border-radius: 6px; }
 body[data-avatar="hex"] :is(.avatar, .avatar-ring) { border-radius: 0; clip-path: polygon(50% 0, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%); }
 body[data-avatar="hex"] .avatar { border: 0; inset: 3px; }
 body[data-avatar="hex"] .avatar-ring { filter: none; }
@@ -585,8 +581,6 @@ body[data-links="solid"] .link::before { background: var(--c3); }
 body[data-links="solid"] .link :is(.sub, .arrow) { color: rgba(0, 0, 0, .7); }
 body[data-links="solid"] .link .ico { background: rgba(0, 0, 0, .14); }
 body[data-links="solid"] .link .ico img { filter: invert(1); }
-body[data-links="pill"] .link { border-radius: 999px; border-left-width: 1px; padding: 8px 18px 8px 8px; }
-body[data-links="pill"] .link .ico { border-radius: 50%; background: color-mix(in srgb, var(--c1) 28%, transparent); }
 body[data-links="ghost"] .link { background: none; border-color: transparent; border-bottom: 1px solid var(--line); }
 body[data-links="ghost"] .link::before { display: none; }
 body[data-links="ghost"] .link:is(:hover, :focus-visible) { color: var(--c1); box-shadow: none; }
@@ -595,7 +589,6 @@ body[data-links="ghost"] .link:hover .arrow { color: var(--c1); }
 body[data-links="ghost"] .link:hover .ico img { filter: none; }
 
 /* ── social icons ── */
-body[data-socials="round"] .socials a { border-radius: 50%; }
 body[data-socials="bare"] .socials a { background: none; border-color: transparent; }
 body[data-socials="bare"] .socials img { width: 26px; height: 26px; }
 body[data-socials="bare"] .socials a:is(:hover, :focus-visible) { background: none; border-color: transparent; box-shadow: none; }
@@ -683,7 +676,7 @@ body.playing #mini-btn .on { display: block; }
 .pv-card-solid { background: #0b0b0f; border: 1px solid var(--line); }
 .pv-card-outline { background: none; border: 1px solid var(--c1); box-shadow: none; }
 .pv-card-neon { border: 2px solid var(--c1); box-shadow: 0 0 12px var(--c1), inset 0 0 10px -4px var(--c1); }
-.pv-card-soft { border-radius: 10px; background: rgba(18, 18, 24, .7); }
+.pv-card-soft { background: rgba(18, 18, 24, .7); }
 .pv-card-bare { background: none; box-shadow: none; }
 .pv-border { background: rgba(6, 6, 8, .8); box-shadow: none; }
 .pv-border::before {
@@ -700,8 +693,6 @@ body.playing #mini-btn .on { display: block; }
 .pv-border-none::before { display: none; }
 /* picture mocks */
 .pv-av { width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, var(--c1), var(--c2)); box-shadow: 0 0 12px -2px var(--c1); }
-.pv-av-rounded { border-radius: 26%; }
-.pv-av-square { border-radius: 3px; }
 .pv-av-hex { border-radius: 0; clip-path: polygon(50% 0, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%); }
 .pv-ring { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(from var(--ang), var(--c1), #000 30%, var(--c2) 50%, #000 70%, var(--c1)); animation: spin 2.5s linear infinite; }
 .pv-ring i { width: 32px; height: 32px; border-radius: 50%; background: #1a1a20; }
@@ -724,12 +715,9 @@ body.playing #mini-btn .on { display: block; }
 .pv-link-outline { background: none; border: 1px solid var(--c1); }
 .pv-link-solid { background: var(--c1); border-color: var(--c1); color: #000; }
 .pv-link-solid i { background: rgba(0, 0, 0, .35); }
-.pv-link-pill { border-radius: 999px; border-left-width: 1px; }
-.pv-link-pill i { border-radius: 50%; background: var(--c1); }
 .pv-link-ghost { background: none; border-color: transparent; border-bottom: 1px solid var(--line); }
 .pv-soc { width: 30px; height: 30px; display: grid; place-items: center; background: rgba(255, 255, 255, .06); border: 1px solid var(--line); }
 .pv-soc i { width: 14px; height: 14px; background: var(--c3); clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
-.pv-soc-round { border-radius: 50%; }
 .pv-soc-bare { background: none; border-color: transparent; }
 .pv-soc-bare i { width: 22px; height: 22px; }
 /* entrance mocks: the real animations, looping */

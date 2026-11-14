@@ -19,7 +19,7 @@
     show: { uid: true, clock: true, avatar: true, handle: true, bio: true, socials: true, links: true, player: true, views: true, presence: true, boot: true, lyrics: true },
     socials: [], links: [], discordId: "",
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
-      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff" },
+      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50 },
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
   };
@@ -113,11 +113,11 @@
   const STYLE_OPTS = {
     border: [["spin", "Spin"], ["comet", "Comet"], ["dashes", "Dashes"], ["flow", "Flow"], ["pulse", "Pulse"], ["static", "Still"], ["none", "Off"]],
     card: [["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["neon", "Neon"], ["soft", "Soft"], ["bare", "No card"]],
-    avatar: [["circle", "Circle"], ["rounded", "Rounded"], ["square", "Square"], ["hex", "Hexagon"]],
+    avatar: [["circle", "Normal"], ["hex", "Hexagon"]],
     ring: [["spin", "Spinning"], ["solid", "Solid"], ["none", "None"]],
     name: [["glow", "Glow"], ["gradient", "Gradient"], ["chrome", "Chrome"], ["outline", "Outline"], ["plain", "Plain"]],
-    links: [["slide", "Slide fill"], ["outline", "Outline"], ["solid", "Solid"], ["pill", "Pill"], ["ghost", "Minimal"]],
-    socials: [["square", "Square"], ["round", "Round"], ["bare", "Icon only"]],
+    links: [["slide", "Slide fill"], ["outline", "Outline"], ["solid", "Solid"], ["ghost", "Minimal"]],
+    socials: [["square", "Boxed"], ["bare", "Icon only"]],
     enter: [["blur", "Flash"], ["rise", "Rise"], ["drop", "Drop"], ["zoom", "Zoom"], ["flip", "Flip"], ["glitch", "Glitch"], ["spin", "Spin"], ["fade", "Fade"]],
   };
   // Google Fonts, fetched only when chosen. The value is the font's address on fonts.googleapis.com.
@@ -141,8 +141,23 @@
     }
     return true;
   }
+  // Saves from before the corner sliders encoded roundness in the style names (soft, rounded,
+  // pill, round…). Turn those into slider values so nothing changes shape when they load.
+  function fromSaved(cfg) {
+    const st = cfg && cfg.style;
+    if (st && typeof st === "object" && st.rCard === undefined && st.rBtn === undefined && st.rAv === undefined) {
+      st.rCard = st.card === "soft" ? 24 : 4;
+      st.rBtn = st.links === "pill" || st.socials === "round" ? 28 : 2;
+      st.rAv = st.avatar === "rounded" ? 26 : st.avatar === "square" ? 8 : 50;
+    }
+    return merge(BASE, cfg);
+  }
+  const radius = (v, d, max) => { v = Number(v); return Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : d; };
   function applyStyle() {
     const st = P.style || {};
+    root.style.setProperty("--r-card", `${radius(st.rCard, 4, 48)}px`);
+    root.style.setProperty("--r-btn", `${radius(st.rBtn, 2, 32)}px`);
+    root.style.setProperty("--r-av", `${radius(st.rAv, 50, 50)}%`);
     for (const k of Object.keys(STYLE_OPTS)) document.body.dataset[k] = STYLE_OPTS[k].some((o) => o[0] === st[k]) ? st[k] : DEFAULTS.style[k];
     document.body.classList.toggle("no-corners", st.corners === false);
     root.style.setProperty("--glitch", /^#[0-9a-f]{6}$/i.test(st.glitch) ? st.glitch : DEFAULTS.style.glitch);
@@ -217,8 +232,6 @@
     if (bioKey !== lines.join("\n")) { bioKey = lines.join("\n"); startTyping(lines); }
 
     $("player").hidden = !sh.player;
-    $("mini").hidden = sh.player || P.music.track === "off";
-    $("mini-vol").value = vol.value;
     renderLyrics();
     const m = P.music, t = TRACKS[m.track];
     $("track-title").textContent = t ? t.title : m.track === "off" ? "no music" : m.title || "custom track";
@@ -849,7 +862,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   };
 
   let ctx, master, analyser, freq, playing = false, stopTrack = null, media = null, trackKey = null;
-  const vol = $("vol");
+  const vol = $("mini-vol");
+  try { const v = parseFloat(localStorage.getItem("vol")); if (v >= 0 && v <= 1) vol.value = v; } catch {}
   let sc = null; // state of the hidden SoundCloud player, when that is the track
   let scInfo = null; // settings hook: called with the track's details once it loads
   let scStatus = null; // settings hook: called with a message about the track (problem = true when it cannot play)
@@ -1039,9 +1053,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   function syncMusic() { if (ctx && trackKey !== wantKey()) setPlaying(playing); applyGain(); }
   $("play").addEventListener("click", () => setPlaying(!playing));
   $("mini-btn").addEventListener("click", () => setPlaying(!playing));
-  // The corner slider drives the same volume as the player's own.
-  $("mini-vol").addEventListener("input", (e) => { vol.value = e.target.value; vol.dispatchEvent(new Event("input")); });
-  vol.addEventListener("input", () => { applyGain(); if (master) master.gain.setTargetAtTime(+vol.value, ctx.currentTime, 0.03); });
+  vol.addEventListener("input", () => { try { localStorage.setItem("vol", vol.value); } catch {} applyGain(); if (master) master.gain.setTargetAtTime(+vol.value, ctx.currentTime, 0.03); });
 
   // ── lyrics: timed lines that scroll beside the card ───────
   const lyBox = $("lyrics");
@@ -1230,7 +1242,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   const remote = fetch(`/api/config${Q}`).then((r) => r.json()).then((d) => {
     if (d && d.user) pageName = d.user;
     if (d && d.config && typeof d.config.uid === "string") pageUid = d.config.uid;
-    if (d && d.config) { P = merge(BASE, d.config); applyAll(); }
+    if (d && d.config) { P = fromSaved(d.config); applyAll(); }
   }).catch(() => {});
 
   (async () => {
@@ -1824,6 +1836,12 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const two = (...kids) => { const g = el("div", "toggles"); g.append(...kids); return g; };
     const styleTab = [
       fold("Colours", true, presets, group("Your own colours", pickers)),
+      fold("Corners", false, el("p", "muted", "How round things are, whatever style you pick. 0 is sharp."), (() => {
+        const box = el("div", "sliders");
+        [["rCard", "Card", 0, 48, 1, "px"], ["rBtn", "Buttons and boxes", 0, 32, 1, "px"], ["rAv", "Picture", 0, 50, 1, "%"]]
+          .forEach(([k, label, min, max, step, unit]) => box.append(slider(label, () => radius(sty()[k], DEFAULTS.style[k], max), (v) => (sty()[k] = v), min, max, step, unit)));
+        return box;
+      })()),
       fold("Card", false, group("Card style", opt("card")),
         group("Moving border", opt("border"), el("small", "", "Shows on Glass, Solid and Soft cards.")),
         two(toggle("Corner brackets", () => sty().corners !== false, (v) => (sty().corners = v)), toggle("3D tilt", () => P.fx.tilt, (v) => (P.fx.tilt = v)))),
@@ -2084,7 +2102,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         info.append(el("b", "", su.name), el("span", "", `${(SCENES[d.background] || SCENES.veins).label} · @${d.username || ""}`));
         const mk = (label, cls, fn) => { const b = el("button", `btn ${cls}`, label); b.type = "button"; b.addEventListener("click", fn); return b; };
         acts.append(
-          mk("Load", "primary", () => { P = merge(BASE, su.data); buildSettings(); changed(); setupNote.textContent = `Loaded “${su.name}”. Press Save to make it live.`; }),
+          mk("Load", "primary", () => { P = fromSaved(su.data); buildSettings(); changed(); setupNote.textContent = `Loaded “${su.name}”. Press Save to make it live.`; }),
           mk("Update", "", () => { su.data = snapshot(); putSetups(`Updated “${su.name}” with the current page.`); }),
           mk("✕", "icon", () => { if (confirm(`Delete the setup “${su.name}”?`)) { setups.splice(i, 1); putSetups("Deleted."); } }),
         );
