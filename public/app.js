@@ -21,7 +21,7 @@
     decoration: "", // a Discord avatar decoration (only ever set by the sync switch)
     sync: { pfp: false, username: false, presence: false, decoration: false }, // what to copy from a linked Discord account; all off by default
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
-      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
+      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", intro: "terminal", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
   };
@@ -130,6 +130,8 @@
     links: [["slide", "Slide fill"], ["outline", "Outline"], ["solid", "Solid"], ["ghost", "Minimal"]],
     socials: [["square", "Boxed"], ["bare", "Icon only"]],
     enter: [["blur", "Flash"], ["rise", "Rise"], ["drop", "Drop"], ["zoom", "Zoom"], ["flip", "Flip"], ["glitch", "Glitch"], ["spin", "Spin"], ["fade", "Fade"]],
+    // What plays on the "click to enter" screen before the button appears.
+    intro: [["terminal", "Terminal"], ["decode", "Decode"], ["type", "Typewriter"], ["bar", "Loading bar"], ["hex", "Access granted"], ["glitch", "Glitch"], ["matrix", "Code rain"], ["scan", "Radar"], ["none", "None"]],
   };
   // Google Fonts, fetched only when chosen. The value is the font's address on fonts.googleapis.com.
   const FONTS = {
@@ -159,6 +161,8 @@
     socials: [], links: [], discordId: "", music: { track: "phonk" } });
   const baseFor = (name) => merge(DEFAULTS, name === OWNER ? window.PROFILE : blankFor(name));
   function fromSaved(cfg, base = BASE) {
+    // The terminal intro used to be an on/off switch; a page that had it off keeps "no intro".
+    if (cfg && cfg.show && cfg.show.boot === false && !(cfg.style && cfg.style.intro)) cfg.style = { ...(cfg.style || {}), intro: "none" };
     const st = cfg && cfg.style;
     if (st && typeof st === "object" && st.rCard === undefined && st.rBtn === undefined && st.rAv === undefined) {
       st.rCard = st.card === "soft" ? 24 : 4;
@@ -183,6 +187,93 @@
   function replayEnter() {
     const c = document.querySelector(".card");
     c.style.animation = "none"; void c.offsetWidth; c.style.animation = "";
+  }
+
+  // ── intros: what plays on the "click to enter" screen before the button shows up ──
+  const introKind = () => { const k = (P.style || {}).intro; return STYLE_OPTS.intro.some((o) => o[0] === k) ? k : "terminal"; };
+  const introName = () => String(P.displayName || P.username || "anon").slice(0, 24);
+  const INTROS = {
+    async terminal(box) {
+      const lines = (P.boot && P.boot.length ? P.boot : ["establishing connection", "bypassing firewall", "loading profile"]).slice(0, 8);
+      for (const text of lines) {
+        const row = el("div", "", `> ${text}`);
+        box.append(row);
+        for (let i = 0; i < 3; i++) { await sleep(110); row.textContent += "."; }
+        row.append(" ", el("b", "", "OK"));
+        await sleep(90);
+      }
+    },
+    async decode(box) {
+      const t = el("div", "intro-big"), s = introName().toUpperCase();
+      box.append(t);
+      for (let f = 0; f <= s.length * 3 + 6; f++) {
+        const solved = Math.floor(f / 3);
+        t.textContent = [...s].map((c, i) => (i < solved || c === " " ? c : GLYPHS[(Math.random() * GLYPHS.length) | 0])).join("");
+        await sleep(45);
+      }
+      t.textContent = s; await sleep(350);
+    },
+    async type(box) {
+      const t = el("div", "intro-big"), caret = el("span", "intro-caret", "_");
+      box.append(t);
+      for (const ch of `@${P.username || introName()}`) { t.textContent += ch; t.append(caret); await sleep(75); }
+      await sleep(450);
+    },
+    async bar(box) {
+      const label = el("div", "intro-small", "loading profile"), track = el("div", "intro-bar"), fill = el("i"), pct = el("div", "intro-small", "0%");
+      track.append(fill); box.append(label, track, pct);
+      for (let p = 0; p < 100; p += 3 + Math.floor(Math.random() * 9)) { fill.style.width = `${p}%`; pct.textContent = `${p}%`; await sleep(35 + Math.random() * 55); }
+      fill.style.width = "100%"; pct.textContent = "100%"; label.textContent = "ready"; await sleep(350);
+    },
+    async hex(box) {
+      for (let i = 0; i < 6; i++) {
+        box.append(el("div", "intro-small", Array.from({ length: 6 }, () => Math.floor(Math.random() * 65536).toString(16).padStart(4, "0")).join(" ")));
+        await sleep(75);
+      }
+      box.append(el("div", "intro-big", "ACCESS GRANTED")); await sleep(650);
+    },
+    async glitch(box) {
+      const n = introName(), t = el("div", "intro-big intro-glitch", n);
+      t.dataset.text = n; box.append(t);
+      for (let i = 0; i < 16; i++) {
+        t.classList.toggle("on", i % 2 === 0);
+        t.style.transform = i % 2 === 0 ? `translateX(${((Math.random() - 0.5) * 14).toFixed(1)}px)` : "";
+        await sleep(55 + Math.random() * 45);
+      }
+      t.classList.remove("on"); t.style.transform = ""; await sleep(300);
+    },
+    async matrix(box) {
+      const W = 330, H = 130, c = document.createElement("canvas");
+      c.width = W; c.height = H; c.className = "intro-canvas"; box.append(c);
+      const x = c.getContext("2d"), col = getComputedStyle(root).getPropertyValue("--c1").trim() || "#39ff14";
+      const drops = Array.from({ length: Math.floor(W / 10) }, () => -Math.random() * 14);
+      const end = performance.now() + 1800;
+      while (performance.now() < end) {
+        x.fillStyle = "rgba(0,0,0,.2)"; x.fillRect(0, 0, W, H);
+        x.fillStyle = col; x.font = "10px monospace";
+        drops.forEach((y, i) => { x.fillText(String.fromCharCode(0x30a0 + ((Math.random() * 60) | 0)), i * 10, y * 10); drops[i] = y * 10 > H && Math.random() > 0.85 ? 0 : y + 1; });
+        await sleep(55);
+      }
+      x.fillStyle = "#000"; x.fillRect(0, 0, W, H); x.fillStyle = col; x.font = "800 22px monospace"; x.textAlign = "center";
+      x.fillText(introName().toUpperCase(), W / 2, H / 2 + 8); await sleep(550);
+    },
+    async scan(box) {
+      const r = el("div", "intro-radar"), label = el("div", "intro-small", "scanning…");
+      r.append(el("i")); box.append(r, label);
+      await sleep(1500); label.textContent = "1 profile found"; await sleep(550);
+    },
+  };
+  // Plays the chosen intro over the page, to preview it from settings.
+  async function previewIntro() {
+    const kind = introKind();
+    document.getElementById("intro-demo")?.remove();
+    const o = el("div", "intro-demo"), b = el("span", `boot intro-${kind}`);
+    o.id = "intro-demo"; o.append(b); document.body.append(o);
+    o.addEventListener("click", () => o.remove());
+    if (kind === "none") { b.textContent = "no intro: straight to “click to enter”"; await sleep(1400); }
+    else await INTROS[kind](b);
+    await sleep(500);
+    o.classList.add("out"); setTimeout(() => o.remove(), 400);
   }
 
   // ── render: rebuilds everything that comes from the config ─
@@ -1462,14 +1553,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (P.music.track === "soundcloud" && !EMBED) { initAudio(); loadTrack(); }
     const boot = $("boot");
     const skipSplash = P.show.enter === false || location.hash === "#welcome" || EMBED;
-    if (!reduced && P.show.boot && !skipSplash) {
-      for (const line of P.boot || []) {
-        const row = el("div", "", `> ${line}`);
-        boot.append(row);
-        for (let i = 0; i < 3; i++) { await sleep(110); row.textContent += "."; }
-        row.append(" ", el("b", "", "OK"));
-        await sleep(90);
-      }
+    const kind = introKind();
+    if (!reduced && kind !== "none" && !skipSplash) {
+      boot.classList.add(`intro-${kind}`);
+      await INTROS[kind](boot);
     } else boot.hidden = true;
     if (skipSplash) { enterNow(false); return; } // no splash: show the page straight away
     $("enter").classList.add("ready");
@@ -2021,6 +2108,11 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       return d;
     },
     enter: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-card pv-card-glass pv-enter pv-enter-${v}`)); return d; },
+    intro: (v) => {
+      const d = el("div", "pv-stage");
+      d.append(el("div", `pv-intro pv-intro-${v}`, { terminal: "> ok", decode: "a#f?", type: "@af_", bar: "", hex: "4F A2", glitch: "AFKP", matrix: "ｱ01ｦ", scan: "", none: "off" }[v]));
+      return d;
+    },
   };
   const pickTiles = (key, after) => {
     const box = el("div", "ptiles");
@@ -2390,7 +2482,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     draw();
   }
 
-  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["bg", "Background"], ["music", "Music"], ["discord", "Discord"], ["setups", "Setups"], ["account", "Account"]];
+  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["intro", "Intro"], ["bg", "Background"], ["music", "Music"], ["discord", "Discord"], ["setups", "Setups"], ["account", "Account"]];
   let discordNote = ""; // what happened when the visitor came back from Discord
   let activeTab = "profile";
   let setups = [], setupsLoaded = false; // fetched once per login
@@ -2518,9 +2610,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         el("small", "", "Hidden removes the cursor entirely, which pairs well with the trail.")),
       fold("Entrance", false, group("How the card appears after the click", opt("enter", replayEnter)), replay,
         toggle("“Click to enter” screen", () => P.show.enter !== false, (v) => (P.show.enter = v)),
-        el("small", "", "Off shows your page straight away. Music then starts on the visitor's first click, since browsers block sound until they act."),
-        toggle("Terminal intro before entering", () => P.show.boot, (v) => (P.show.boot = v))),
+        el("small", "", "Off shows your page straight away. Music then starts on the visitor's first click, since browsers block sound until they act.")),
       fold("Show or hide", false, el("p", "muted", "Switch off anything you don't want on the page."), grid),
+    ];
+
+    // intro
+    const playIntro = el("button", "btn", "▶ Play it"); playIntro.type = "button"; playIntro.addEventListener("click", previewIntro);
+    const introTab = [
+      el("p", "muted", "What plays on the “click to enter” screen before the button appears. It uses your name and your accent colour."),
+      section("Animation", opt("intro", previewIntro), playIntro,
+        el("small", "", "Only shows while the “click to enter” screen is on (Style → Entrance). Visitors who prefer reduced motion skip it.")),
     ];
 
     // background
@@ -2886,7 +2985,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Setup guide", el("p", "muted", "A short walk through name, picture, look and links."), (() => { const b = el("button", "btn", "Run the setup guide"); b.type = "button"; b.addEventListener("click", runWelcome); return b; })()),
     ];
 
-    const content = { profile, links: linkSec, style: styleTab, bg: background, music, discord: discordTab, setups: setupTab, account };
+    const content = { profile, links: linkSec, style: styleTab, intro: introTab, bg: background, music, discord: discordTab, setups: setupTab, account };
     if (!content[activeTab]) activeTab = "profile";
     const tabBar = el("div", "tabs"); tabBar.setAttribute("role", "tablist");
     const body = el("div", "panel-body");
@@ -2896,7 +2995,22 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       [...tabBar.children].forEach((t) => t.setAttribute("aria-selected", String(t.dataset.id === id)));
       Object.entries(panes).forEach(([k, p]) => (p.hidden = k !== id));
       body.scrollTop = 0;
+      const on = [...tabBar.children].find((t) => t.dataset.id === id);
+      if (on) tabBar.scrollTo({ left: on.offsetLeft - (tabBar.clientWidth - on.offsetWidth) / 2, behavior: "smooth" });
     };
+    // The tab row scrolls sideways: mouse wheel, dragging, or touch. Faded edges show there is more.
+    const edges = () => {
+      tabBar.classList.toggle("more-l", tabBar.scrollLeft > 4);
+      tabBar.classList.toggle("more-r", tabBar.scrollLeft + tabBar.clientWidth < tabBar.scrollWidth - 4);
+    };
+    tabBar.addEventListener("scroll", edges, { passive: true });
+    tabBar.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { tabBar.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+    let dragX = null, dragged = false;
+    tabBar.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") { dragX = e.clientX; dragged = false; } });
+    addEventListener("pointermove", (e) => { if (dragX === null) return; if (Math.abs(e.clientX - dragX) > 4) dragged = true; if (dragged) { tabBar.scrollLeft -= e.clientX - dragX; dragX = e.clientX; } });
+    addEventListener("pointerup", () => { dragX = null; setTimeout(() => (dragged = false), 0); });
+    tabBar.addEventListener("click", (e) => { if (dragged) { e.stopPropagation(); e.preventDefault(); } }, true);
+    setTimeout(edges, 0);
     TABS.forEach(([id, label]) => {
       const t = el("button", "tab", label); t.type = "button"; t.dataset.id = id; t.setAttribute("role", "tab");
       t.addEventListener("click", () => show(id));

@@ -57,6 +57,27 @@ button { font: inherit; color: inherit; background: none; border: 0; }
   white-space: pre; min-height: 5.7em; min-width: 250px;
 }
 .boot b { color: var(--c1); font-weight: 600; }
+/* the other intros */
+.boot[class*="intro-"]:not(.intro-terminal) { text-align: center; white-space: normal; display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 8em; }
+.intro-big { font: 800 clamp(20px, 4.5vw, 30px)/1.1 var(--display); letter-spacing: .14em; color: var(--c3); text-shadow: 0 0 18px var(--c1); white-space: pre; }
+.intro-small { font-size: 11px; letter-spacing: .12em; color: var(--dim); white-space: pre; }
+.intro-caret { color: var(--c1); animation: flicker 1s steps(1) infinite; }
+.intro-bar { width: 240px; height: 6px; border: 1px solid var(--c1); box-shadow: 0 0 14px -4px var(--c1); }
+.intro-bar i { display: block; height: 100%; width: 0; background: var(--c1); box-shadow: 0 0 10px var(--c1); transition: width .08s linear; }
+.intro-glitch { position: relative; }
+.intro-glitch.on { text-shadow: 3px 0 var(--glitch), -3px 0 var(--c2), 0 0 18px var(--c1); }
+.intro-canvas { display: block; background: #000; border: 1px solid color-mix(in srgb, var(--c1) 45%, transparent); max-width: 100%; }
+.intro-radar { width: 120px; height: 120px; border-radius: 50%; position: relative; border: 1px solid var(--c1); box-shadow: 0 0 22px -6px var(--c1), inset 0 0 22px -10px var(--c1);
+  background: radial-gradient(circle, transparent 0 22%, color-mix(in srgb, var(--c1) 35%, transparent) 22.500% 23.500%, transparent 24% 48%, color-mix(in srgb, var(--c1) 35%, transparent) 48.500% 49.500%, transparent 50%); }
+.intro-radar i { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from var(--ang), color-mix(in srgb, var(--c1) 70%, transparent), transparent 22%); animation: spin 1.3s linear infinite; }
+/* settings preview of an intro */
+.intro-demo { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: rgba(0, 0, 0, .86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); cursor: pointer; transition: opacity .35s ease; animation: in-fade .2s ease; }
+.intro-demo.out { opacity: 0; }
+.pv-intro { font: 800 11px var(--mono); letter-spacing: .08em; color: var(--c1); text-shadow: 0 0 10px var(--c1); animation: flicker 2.6s infinite; }
+.pv-intro-bar { width: 46px; height: 5px; border: 1px solid var(--c1); background: linear-gradient(90deg, var(--c1) 55%, transparent 55%); box-shadow: 0 0 10px -3px var(--c1); text-shadow: none; }
+.pv-intro-glitch { font-size: 13px; color: var(--c3); text-shadow: 2px 0 var(--glitch), -2px 0 var(--c2); }
+.pv-intro-scan { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--c1); background: conic-gradient(from var(--ang), color-mix(in srgb, var(--c1) 70%, transparent), transparent 25%); animation: spin 1.6s linear infinite; text-shadow: none; }
+.pv-intro-none { color: var(--dim); text-shadow: none; animation: none; }
 #enter-text {
   font-weight: 800; font-size: 15px; letter-spacing: .34em;
   padding: 14px 22px 14px calc(22px + .34em);
@@ -368,8 +389,12 @@ a.btn { text-align: center; }
 
 .tabs { display: flex; padding: 0 10px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; flex: none; }
 .tabs::-webkit-scrollbar { display: none; }
+.tabs { cursor: grab; overscroll-behavior-x: contain; }
+.tabs.more-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.tabs.more-l { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px); mask-image: linear-gradient(90deg, transparent, #000 28px); }
+.tabs.more-l.more-r { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 .tab {
-  padding: 10px 8px; margin-bottom: -1px; white-space: nowrap;
+  flex: none; padding: 10px 8px; margin-bottom: -1px; white-space: nowrap;
   font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em;
   color: var(--dim); border-bottom: 2px solid transparent; transition: color .12s, border-color .12s;
 }
