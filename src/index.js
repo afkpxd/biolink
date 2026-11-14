@@ -5,10 +5,10 @@
 // locked out. Other users are created by the admin and live in KV.
 //
 // KV keys:  user:<name>      account (password hash, flags)
-//           session:<token>  a login, expires after 30 days
+//           session:<hash>   a login (stored under a hash of the cookie token), expires after 30 days
 //           invite:<token>   a one-use invite link (the token is the secret in the link)
 //           discord:<name>   that user's linked Discord profile (id, name, avatar hash, public connections)
-//           dtoken:<name>    the Discord login tokens for it. Read-only scopes, never sent to any browser
+//           dtoken:<name>    the Discord login tokens for it, encrypted. Read-only scopes, never sent to any browser
 //           dstate:<token>   a Discord login in progress (10 minutes)
 //           botcfg           bot settings: { inviteUser } the Discord ID allowed to use /invite
 //           config:<name>    that user's page settings        (admin: plain "config")
@@ -170,7 +170,7 @@ async function discordProfile(env, access) {
 }
 // Updates the stored profile from Discord. At most one attempt an hour per person, whatever the outcome.
 async function refreshDiscord(env, user) {
-  const rec = await env.KV.get(`discord:${user}`, "json"), tok = await env.KV.get(`dtoken:${user}`, "json");
+  const rec = await env.KV.get(`discord:${user}`, "json"), tok = await getTokens(env, user);
   if (!rec || !tok) return rec;
   rec.refreshedAt = Date.now();
   await env.KV.put(`discord:${user}`, JSON.stringify(rec));
@@ -179,7 +179,7 @@ async function refreshDiscord(env, user) {
     if (!tok.exp || tok.exp < Date.now() + 60_000) {
       const t = await discordToken(env, { grant_type: "refresh_token", refresh_token: tok.refresh });
       access = t.access_token;
-      await env.KV.put(`dtoken:${user}`, JSON.stringify({ access, refresh: t.refresh_token || tok.refresh, exp: Date.now() + (Number(t.expires_in) || 604800) * 1000 }));
+      await putTokens(env, user, { access, refresh: t.refresh_token || tok.refresh, exp: Date.now() + (Number(t.expires_in) || 604800) * 1000 });
     }
     const next = { ...rec, ...(await discordProfile(env, access)), refreshedAt: Date.now(), error: "" };
     await env.KV.put(`discord:${user}`, JSON.stringify(next));
@@ -408,13 +408,13 @@ async function api(request, env, ctx, url) {
       return json({ error: "Wrong username or password." }, 401);
     }
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-    await env.KV.put(`session:${token}`, JSON.stringify({ user: name, sv }), { expirationTtl: SESSION_SECONDS });
+    await env.KV.put(await sessKey(token), JSON.stringify({ user: name, sv }), { expirationTtl: SESSION_SECONDS });
     const out = json(await whoAmI(env, await session(new Request(url, { headers: { cookie: `sid=${token}` } }), env)));
     out.headers.set("set-cookie", `sid=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_SECONDS}`);
     return out;
   }
   if (path === "logout" && method === "POST") {
-    if (me) await env.KV.delete(`session:${me.token}`);
+    if (me) await Promise.all([env.KV.delete(await sessKey(me.token)), env.KV.delete(`session:${me.token}`)]);
     const out = json({ ok: true });
     out.headers.set("set-cookie", "sid=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
     return out;
@@ -432,7 +432,7 @@ async function api(request, env, ctx, url) {
     rec.mustChange = false;
     rec.sv += 1; // signs out every other device
     await env.KV.put(`user:${me.user}`, JSON.stringify(rec));
-    await env.KV.put(`session:${me.token}`, JSON.stringify({ user: me.user, sv: rec.sv }), { expirationTtl: SESSION_SECONDS });
+    await env.KV.put(await sessKey(me.token), JSON.stringify({ user: me.user, sv: rec.sv }), { expirationTtl: SESSION_SECONDS });
     return json({ ok: true });
   }
 
@@ -540,7 +540,7 @@ async function api(request, env, ctx, url) {
     try {
       const t = await discordToken(env, { grant_type: "authorization_code", code, redirect_uri: `${url.origin}/api/discord/callback` });
       const prof = await discordProfile(env, t.access_token);
-      await env.KV.put(`dtoken:${me.user}`, JSON.stringify({ access: t.access_token, refresh: t.refresh_token, exp: Date.now() + (Number(t.expires_in) || 604800) * 1000 }));
+      await putTokens(env, me.user, { access: t.access_token, refresh: t.refresh_token, exp: Date.now() + (Number(t.expires_in) || 604800) * 1000 });
       await env.KV.put(`discord:${me.user}`, JSON.stringify({ ...prof, linkedAt: Date.now(), refreshedAt: Date.now(), error: "" }));
       return new Response(null, { status: 302, headers: { location: `${back}#discord=ok`, "cache-control": "no-store" } });
     } catch (e) { console.error(e); return fail("failed"); }
@@ -596,7 +596,7 @@ async function api(request, env, ctx, url) {
     await createUser(env, name, password, false);
     const rec = await env.KV.get(`user:${name}`, "json");
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-    await env.KV.put(`session:${token}`, JSON.stringify({ user: name, sv: rec.sv }), { expirationTtl: SESSION_SECONDS });
+    await env.KV.put(await sessKey(token), JSON.stringify({ user: name, sv: rec.sv }), { expirationTtl: SESSION_SECONDS });
     const out = json({ ok: true, user: name });
     out.headers.set("set-cookie", `sid=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_SECONDS}`);
     return out;
@@ -783,6 +783,33 @@ async function api(request, env, ctx, url) {
 
 // ── auth helpers ────────────────────────────────────────────
 const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+// Secrets at rest. Logins are stored under a hash of the cookie token, so reading the database can't
+// give anyone a working login. Discord login tokens have to be usable later, so they can't be hashed;
+// they're encrypted (AES-GCM) with a key made from a worker secret, so the database alone can't use them.
+const sessKey = async (token) => `session:${hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`session|${token}`)))}`;
+async function sealKey(env) {
+  const material = env.DISCORD_CLIENT_SECRET || env.ADMIN_PASSWORD || "";
+  if (!material) throw new Error("no secret to encrypt with");
+  return crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`biolink|dtoken|${material}`)), "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function putTokens(env, user, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await sealKey(env), new TextEncoder().encode(JSON.stringify(obj)));
+  await env.KV.put(`dtoken:${user}`, `enc1:${b64(iv)}:${b64(ct)}`);
+}
+// Returns the tokens (decrypting, and encrypting in place if they were stored the old, readable way), or null.
+async function getTokens(env, user) {
+  const raw = await env.KV.get(`dtoken:${user}`);
+  if (!raw) return null;
+  try {
+    if (!raw.startsWith("enc1:")) { const o = JSON.parse(raw); await putTokens(env, user, o); return o; }
+    const [, iv, ct] = raw.split(":");
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(iv) }, await sealKey(env), unb64(ct))));
+  } catch { return null; }
+}
 const unhex = (s) => new Uint8Array((s.match(/../g) || []).map((b) => parseInt(b, 16)));
 const sameHex = (a, b) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1)); return d === 0; };
 const sha = async (text) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
@@ -820,8 +847,14 @@ async function identity(env, user) {
 async function session(request, env) {
   const token = (/(?:^|;\s*)sid=([a-f0-9]{64})/.exec(request.headers.get("cookie") || "") || [])[1];
   if (!token) return null;
-  const s = await env.KV.get(`session:${token}`, "json");
-  if (!s) return null;
+  const key = await sessKey(token);
+  let s = await env.KV.get(key, "json");
+  if (!s) { // a login made before logins were hashed: move it over
+    s = await env.KV.get(`session:${token}`, "json");
+    if (!s) return null;
+    await env.KV.put(key, JSON.stringify(s), { expirationTtl: SESSION_SECONDS });
+    await env.KV.delete(`session:${token}`);
+  }
   if (s.user === adminName(env)) {
     return env.ADMIN_PASSWORD && s.sv === (await adminStamp(env)) ? { token, user: s.user, admin: true, mustChange: false } : null;
   }
