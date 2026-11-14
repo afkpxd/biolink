@@ -27,7 +27,7 @@ window.PROFILE = {
 
   // The look of the card. Every option is listed in settings → Style.
   style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
-    nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur" },
+    nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff" },
 
   // Which cards are visible.
   show: {

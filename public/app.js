@@ -19,7 +19,7 @@
     show: { uid: true, clock: true, avatar: true, handle: true, bio: true, socials: true, links: true, player: true, views: true, presence: true, boot: true, lyrics: true },
     socials: [], links: [], discordId: "",
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
-      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur" },
+      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff" },
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
   };
@@ -111,6 +111,7 @@
 
   // ── look: card, picture, name, buttons, fonts, entrance ───
   const STYLE_OPTS = {
+    border: [["spin", "Spin"], ["comet", "Comet"], ["dashes", "Dashes"], ["flow", "Flow"], ["pulse", "Pulse"], ["static", "Still"], ["none", "Off"]],
     card: [["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["neon", "Neon"], ["soft", "Soft"], ["bare", "No card"]],
     avatar: [["circle", "Circle"], ["rounded", "Rounded"], ["square", "Square"], ["hex", "Hexagon"]],
     ring: [["spin", "Spinning"], ["solid", "Solid"], ["none", "None"]],
@@ -144,6 +145,7 @@
     const st = P.style || {};
     for (const k of Object.keys(STYLE_OPTS)) document.body.dataset[k] = STYLE_OPTS[k].some((o) => o[0] === st[k]) ? st[k] : DEFAULTS.style[k];
     document.body.classList.toggle("no-corners", st.corners === false);
+    root.style.setProperty("--glitch", /^#[0-9a-f]{6}$/i.test(st.glitch) ? st.glitch : DEFAULTS.style.glitch);
     root.style.setProperty("--display", `"${useFont(st.nameFont) ? st.nameFont : "Space Grotesk"}", sans-serif`);
     root.style.setProperty("--mono", `"${useFont(st.bodyFont) ? st.bodyFont : "JetBrains Mono"}", ui-monospace, monospace`);
   }
@@ -215,6 +217,8 @@
     if (bioKey !== lines.join("\n")) { bioKey = lines.join("\n"); startTyping(lines); }
 
     $("player").hidden = !sh.player;
+    $("mini").hidden = sh.player || P.music.track === "off";
+    $("mini-vol").value = vol.value;
     renderLyrics();
     const m = P.music, t = TRACKS[m.track];
     $("track-title").textContent = t ? t.title : m.track === "off" ? "no music" : m.title || "custom track";
@@ -464,7 +468,7 @@ return vec3(.004)+c1*(.05+.12*a)*K.x*exp(-d*d*5./(K.y*K.y))+c2*.03*K.z*fbm(uv*2.
   const bg = (() => {
     const cv = $("bg");
     const gl = cv.getContext("webgl", { antialias: false, powerPreference: "high-performance" });
-    if (!gl) { cv.style.background = "#050505"; return { set() {}, colors() {}, snap() {} }; }
+    if (!gl) { cv.style.background = "#050505"; return { set() {}, colors() {}, snap() {}, thumb() { return ""; } }; }
     const head = `precision highp float;
 uniform vec2 r;uniform float t;uniform vec2 m;uniform float a;uniform vec3 c1,c2,c3;uniform float zm,br,vg,im;uniform vec4 K;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -551,7 +555,45 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       const k = Math.max(w / cv.width, h / cv.height), dw = cv.width * k, dh = cv.height * k;
       to.drawImage(cv, (w - dw) / 2, (h - dh) / 2, dw, dh);
     }
-    return { set, colors: sync, snap };
+    // A still picture of one background in the current colours, for the settings tiles.
+    let tcv = null, tgl = null;
+    const thumbs = {};
+    function thumb(name) {
+      const key = name + accent.join("");
+      if (thumbs[key] !== undefined) return thumbs[key];
+      thumbs[key] = "";
+      try {
+        if (!tcv) {
+          tcv = document.createElement("canvas"); tcv.width = 240; tcv.height = 135;
+          tgl = tcv.getContext("webgl", { antialias: false, preserveDrawingBuffer: true });
+          if (tgl) {
+            tgl.bindBuffer(tgl.ARRAY_BUFFER, tgl.createBuffer());
+            tgl.bufferData(tgl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), tgl.STATIC_DRAW);
+            tgl.enableVertexAttribArray(0);
+            tgl.vertexAttribPointer(0, 2, tgl.FLOAT, false, 0, 0);
+            tgl.viewport(0, 0, tcv.width, tcv.height);
+          }
+        }
+        const g = tgl, scene = SCENES[name];
+        if (!g || !scene) return "";
+        const make = (type, src) => { const x = g.createShader(type); g.shaderSource(x, src); g.compileShader(x); return x; };
+        const pr = g.createProgram(), vs = make(g.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}"), fs = make(g.FRAGMENT_SHADER, head + scene.src + tail);
+        g.attachShader(pr, vs); g.attachShader(pr, fs); g.bindAttribLocation(pr, 0, "p"); g.linkProgram(pr);
+        if (g.getProgramParameter(pr, g.LINK_STATUS)) {
+          g.useProgram(pr);
+          const u = (n) => g.getUniformLocation(pr, n), o = scene.opts || [];
+          g.uniform2f(u("r"), tcv.width, tcv.height); g.uniform1f(u("t"), 23.7); g.uniform2f(u("m"), 0.5, 0.5); g.uniform1f(u("a"), 0.25);
+          ["c1", "c2", "c3"].forEach((n, i) => g.uniform3fv(u(n), rgb(accent[i])));
+          g.uniform1f(u("zm"), 1); g.uniform1f(u("br"), 1.25); g.uniform1f(u("vg"), 0.4); g.uniform1f(u("im"), 0);
+          g.uniform4f(u("K"), ...[0, 1, 2, 3].map((i) => (o[i] ? o[i][4] : 1)));
+          g.drawArrays(g.TRIANGLES, 0, 3);
+          thumbs[key] = tcv.toDataURL("image/jpeg", 0.82);
+        }
+        g.deleteProgram(pr); g.deleteShader(vs); g.deleteShader(fs);
+      } catch {}
+      return thumbs[key];
+    }
+    return { set, colors: sync, snap, thumb };
   })();
 
   // ── tilt + glare + sparks + embers ────────────────────────
@@ -996,6 +1038,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   // Called after settings change: swap tracks without interrupting playback state.
   function syncMusic() { if (ctx && trackKey !== wantKey()) setPlaying(playing); applyGain(); }
   $("play").addEventListener("click", () => setPlaying(!playing));
+  $("mini-btn").addEventListener("click", () => setPlaying(!playing));
+  // The corner slider drives the same volume as the player's own.
+  $("mini-vol").addEventListener("input", (e) => { vol.value = e.target.value; vol.dispatchEvent(new Event("input")); });
   vol.addEventListener("input", () => { applyGain(); if (master) master.gain.setTargetAtTime(+vol.value, ctx.currentTime, 0.03); });
 
   // ── lyrics: timed lines that scroll beside the card ───────
@@ -1507,6 +1552,35 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     wrap.append(box, add);
     return wrap;
   };
+  // A small live mock of one option, built from the same colours as the page.
+  const PREVIEW = {
+    card: (v) => { const d = el("div", `pv-card pv-card-${v}`); d.append(el("i", "pv-dot"), el("i", "pv-bar"), el("i", "pv-bar short")); return d; },
+    border: (v) => el("div", `pv-card pv-border pv-border-${v}`),
+    avatar: (v) => el("div", `pv-av pv-av-${v}`),
+    ring: (v) => { const d = el("div", `pv-ring pv-ring-${v}`); d.append(el("i")); return d; },
+    name: (v) => el("div", `pv-name pv-name-${v}`, "Aa"),
+    links: (v) => { const d = el("div", `pv-link pv-link-${v}`); d.append(el("i"), el("span", "", "Link")); return d; },
+    socials: (v) => { const d = el("div", `pv-soc pv-soc-${v}`); d.append(el("i")); return d; },
+    enter: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-card pv-card-glass pv-enter pv-enter-${v}`)); return d; },
+  };
+  const pickTiles = (key, after) => {
+    const box = el("div", "ptiles");
+    const cur = () => (P.style || {})[key] || DEFAULTS.style[key];
+    STYLE_OPTS[key].forEach(([value, label]) => {
+      const b = el("button", "ptile"); b.type = "button";
+      const stage = el("div", "pv"); stage.append(PREVIEW[key](value));
+      b.append(stage, el("span", "", label));
+      b.setAttribute("aria-pressed", String(cur() === value));
+      b.addEventListener("click", () => {
+        (P.style = P.style || clone(DEFAULTS.style))[key] = value;
+        [...box.children].forEach((c) => c.setAttribute("aria-pressed", String(c === b)));
+        changed();
+        if (after) setTimeout(after, 40);
+      });
+      box.append(b);
+    });
+    return box;
+  };
   // One button per font, each written in that font.
   const fontTiles = (key, names) => {
     const box = el("div", "font-tiles");
@@ -1741,15 +1815,20 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       pickerEls.push(c);
     });
     const sty = () => (P.style = P.style || clone(DEFAULTS.style));
-    const opt = (k, after) => choices(STYLE_OPTS[k], () => sty()[k] || DEFAULTS.style[k], (v) => { sty()[k] = v; if (after) setTimeout(after, 40); });
+    const opt = pickTiles;
+    const glitch = el("input"); glitch.type = "color"; glitch.value = /^#[0-9a-f]{6}$/i.test(sty().glitch) ? sty().glitch : DEFAULTS.style.glitch;
+    glitch.addEventListener("input", () => { sty().glitch = glitch.value; changed(); });
+    const glitchPick = el("label", "pick"); glitchPick.append(glitch, el("span", "", "Glitch colour"));
+    const glitchRow = el("div", "pickers"); glitchRow.append(glitchPick);
     const replay = el("button", "btn", "▶ Play it again"); replay.type = "button"; replay.addEventListener("click", replayEnter);
     const two = (...kids) => { const g = el("div", "toggles"); g.append(...kids); return g; };
     const styleTab = [
       fold("Colours", true, presets, group("Your own colours", pickers)),
       fold("Card", false, group("Card style", opt("card")),
+        group("Moving border", opt("border"), el("small", "", "Shows on Glass, Solid and Soft cards.")),
         two(toggle("Corner brackets", () => sty().corners !== false, (v) => (sty().corners = v)), toggle("3D tilt", () => P.fx.tilt, (v) => (P.fx.tilt = v)))),
       fold("Picture", false, group("Shape", opt("avatar")), group("Ring around it", opt("ring"))),
-      fold("Name", false, group("Effect", opt("name")), group("Font", fontTiles("nameFont", NAME_FONTS))),
+      fold("Name", false, group("Effect", opt("name")), group("Second colour of the glitch", glitchRow, el("small", "", "The colour that splits off the name on the beat and when you hover it.")), group("Font", fontTiles("nameFont", NAME_FONTS))),
       fold("Text font", false, el("p", "muted", "Used for everything except your name."), fontTiles("bodyFont", BODY_FONTS)),
       fold("Buttons", false, group("Link buttons", opt("links")), group("Social icons", opt("socials"))),
       fold("Entrance", false, group("How the card appears after the click", opt("enter", replayEnter)), replay,
@@ -1811,10 +1890,17 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       sliders("bgImage", [["dim", "Picture brightness", 0, 1.2], ["blur", "Picture blur", 0, 20, 1, "px"], ["cover", "Effect strength", 0.3, 6]]),
     );
 
+    const sceneTiles = tiles(Object.entries(SCENES).map(([k, sc]) => [k, sc.label, SW[k]]), () => P.background, (v) => { P.background = v; drawTune(); });
+    sceneTiles.classList.add("big");
+    // Swap each sketch for a real render, one per frame so the panel never stutters.
+    Object.keys(SCENES).forEach((k, i) => setTimeout(() => {
+      const url = bg.thumb(k), cell = sceneTiles.children[i];
+      if (url && cell && cell.isConnected) cell.firstChild.style.background = `center / cover url("${url}")`;
+    }, 60 + i * 45));
     const resetAmt = el("button", "btn", "Reset overlays"); resetAmt.type = "button";
     resetAmt.addEventListener("click", () => { P.amt = clone(DEFAULTS.amt); buildSettings(); changed(); });
     const background = [
-      section("Effect", tiles(Object.entries(SCENES).map(([k, sc]) => [k, sc.label, SW[k]]), () => P.background, (v) => { P.background = v; drawTune(); })),
+      section("Effect", sceneTiles),
       tuneBox, imgSec,
       section("Overlays", fxGrid, sliders("amt", [["scan", "Scanline strength", 0, 3], ["grain", "Grain strength", 0, 3],
         ["embers", "Ember amount", 0, 3], ["tilt", "Tilt strength", 0, 2], ["glow", "Card glow", 0, 2.5]]), resetAmt),
