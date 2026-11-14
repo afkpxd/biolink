@@ -203,7 +203,7 @@ async function api(request, env, ctx, url) {
       const rec = n === admin ? { uid: 1 } : (await env.KV.get(`user:${n}`, "json")) || {};
       const av = typeof cfg.avatar === "string" ? cfg.avatar : "";
       // Pictures stored in the settings can be big, so only small ones travel in this list.
-      const avatar = /^(\/api\/image\?v=[a-z0-9]+|https:\/\/[^\s"'()\\]+)$/.test(av) ||(av.startsWith("data:image/") && av.length < 60_000) ? av : (n === admin && !av ? "/avatar.webp" : "");
+      const avatar = /^(\/api\/image\?v=[a-z0-9]+|\/(?!\/)[\w./-]+|https:\/\/[^\s"'()\\]+)$/.test(av) || (av.length < 60_000 && /^data:image\/(webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/.test(av)) ? av : (n === admin && !av ? "/avatar.webp" : "");
       return { uid: Number(rec.uid) || 0, username: n, name: typeof cfg.displayName === "string" && cfg.displayName.trim() ? cfg.displayName.trim().slice(0, 60) : n, avatar };
     }))).filter((p) => p.uid).sort((x, y) => x.uid - y.uid);
     const adminCfg = (await env.KV.get(keyFor(env, "config", admin), "json")) || {};

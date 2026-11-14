@@ -74,7 +74,7 @@
       a.style.setProperty("--i", Math.min(i, 20));
       const uid = document.createElement("span"); uid.className = "uid"; uid.textContent = p.uid;
       const pic = document.createElement("span"); pic.className = "pic";
-      if (p.avatar) pic.style.backgroundImage = `url("${p.avatar.replace(/["\\n\r]/g, "")}")`; else pic.textContent = (p.name || p.username)[0];
+      if (p.avatar) pic.style.backgroundImage = `url("${p.avatar}")`; else pic.textContent = (p.name || p.username)[0];
       const who = document.createElement("span"); who.className = "who";
       const b = document.createElement("b"); b.textContent = p.name;
       const h = document.createElement("span"); h.textContent = `@${p.username}`;
