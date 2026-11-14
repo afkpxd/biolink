@@ -1113,6 +1113,7 @@ body[data-ui="light"] #panel .scs-art, body[data-ui="light"] #panel .dpic { back
 /* ── text effects ── */
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -100% 0; } }
 @keyframes wave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.14em); } }
+@keyframes wave-top { 0%, 100% { top: 0; } 50% { top: -.14em; } }
 @keyframes tag-glow { 50% { text-shadow: 0 0 14px var(--c1), 0 0 30px color-mix(in srgb, var(--c1) 60%, transparent); } }
 @keyframes bio-in { from { opacity: 0; transform: translateY(.4em); filter: blur(4px); } }
 /* name: how it moves (glitch is the long-standing one; the others turn the glitch off) */
@@ -1122,8 +1123,8 @@ body[data-name-fx="shimmer"] .name::before {
   opacity: 1; -webkit-text-fill-color: transparent; color: transparent; animation: shimmer 3.4s linear infinite;
   background: linear-gradient(100deg, transparent 38%, rgba(255, 255, 255, .85) 50%, transparent 62%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text;
 }
-/* each letter carries its own copy of the name's fill, because a text-clipped background doesn't paint through letters that are animating */
-body[data-name-fx="wave"] .name .ch { display: inline-block; background: inherit; -webkit-background-clip: text; background-clip: text; animation: wave 1.8s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 90ms); }
+/* the letters bob with `top`, not a transform: a transform lifts each letter onto its own layer, and then the name's text-clipped fill no longer reaches it */
+body[data-name-fx="wave"] .name .ch { display: inline-block; position: relative; top: 0; animation: wave-top 1.8s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 90ms); }
 body[data-name-fx="wave"] .name::before, body[data-name-fx="wave"] .name::after { display: none; }
 body[data-name-fx="pulse"] .name { transform: translateZ(40px) scale(calc(1 + var(--beat) * .07)); }
 /* tagline */
