@@ -197,7 +197,7 @@
     const av = $("avatar");
     av.className = "avatar"; av.textContent = ""; av.style.backgroundImage = "";
     if (P.avatar) av.style.backgroundImage = `url("${String(P.avatar).replace(/["\\\n\r]/g, "")}")`;
-    else { av.classList.add("gen"); av.textContent = display[0].toUpperCase(); }
+    else { av.classList.add("gen"); av.textContent = display[0]; }
     drawMe();
 
     const handle = [P.username && `@${P.username}`, P.tagline].filter(Boolean).join("  //  ");
@@ -257,7 +257,10 @@
       ci += dir;
       typed.textContent = line.slice(0, ci);
       let wait = dir > 0 ? 30 + Math.random() * 45 : 14;
-      if (dir > 0 && ci >= line.length) { dir = -1; wait = 2200; }
+      if (dir > 0 && ci >= line.length) {
+        if (lines.length === 1) return; // one line: type it once and leave it
+        dir = -1; wait = 2200;
+      }
       else if (dir < 0 && ci <= 0) { dir = 1; li = (li + 1) % lines.length; wait = 300; }
       setTimeout(step, wait);
     };
@@ -1288,7 +1291,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const av = $("me-pic");
     av.textContent = ""; av.style.backgroundImage = "";
     if (pic) av.style.backgroundImage = `url("${String(pic).replace(/["\\\n\r]/g, "")}")`;
-    else av.textContent = name[0].toUpperCase();
+    else av.textContent = name[0];
   }
   fetch("/api/me").then((r) => r.json()).then(async (d) => {
     if (!d || !d.user) return;
@@ -1351,7 +1354,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       x.fillStyle = "#0a0a0a"; x.fillRect(ax - r, ay - r, r * 2, r * 2);
       const av = await loadImage(P.avatar);
       if (av) { const k = Math.max((r * 2) / av.width, (r * 2) / av.height); x.drawImage(av, ax - (av.width * k) / 2, ay - (av.height * k) / 2, av.width * k, av.height * k); }
-      else { x.fillStyle = c1; x.font = '700 70px "Space Grotesk", sans-serif'; x.textAlign = "center"; x.fillText(name[0].toUpperCase(), ax, ay + 4); }
+      else { x.fillStyle = c1; x.font = '700 70px "Space Grotesk", sans-serif'; x.textAlign = "center"; x.fillText(name[0], ax, ay + 4); }
       x.restore();
       top = ay + r + 26;
     } else top += 40;
@@ -1363,7 +1366,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     top += 86;
     if (sh.handle && P.username) {
       x.font = '800 18px "JetBrains Mono", monospace'; x.fillStyle = "rgba(242,242,242,.6)";
-      x.fillText([`@${P.username}`, P.tagline].filter(Boolean).join("  //  ").toUpperCase().slice(0, 44), W / 2, top);
+      x.fillText([`@${P.username}`, P.tagline].filter(Boolean).join("  //  ").slice(0, 44), W / 2, top);
       top += 38;
     }
     const line = sh.bio ? (P.bio || []).find(Boolean) : "";

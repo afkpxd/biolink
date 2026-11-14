@@ -58,7 +58,7 @@ button { font: inherit; color: inherit; background: none; border: 0; }
 }
 .boot b { color: var(--c1); font-weight: 600; }
 #enter-text {
-  font-weight: 800; font-size: 15px; letter-spacing: .34em; text-transform: uppercase;
+  font-weight: 800; font-size: 15px; letter-spacing: .34em;
   padding: 14px 22px 14px calc(22px + .34em);
   border: 1px solid var(--c1); color: var(--c3);
   box-shadow: 0 0 28px -6px var(--c1), inset 0 0 22px -10px var(--c1);
@@ -123,7 +123,7 @@ body.entered .card-wrap {
 
 .top {
   display: flex; justify-content: space-between; align-items: center;
-  font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em;
+  font-size: 11px; color: var(--dim); letter-spacing: .08em;
   min-height: 18px;
 }
 .meta { display: flex; gap: 10px; align-items: center; }
@@ -186,7 +186,7 @@ body.entered .card-wrap {
 .name:hover::before, .name.glitch::before { opacity: .9; animation: glitch .28s steps(2) infinite; }
 .name:hover::after, .name.glitch::after { opacity: .9; animation: glitch .28s steps(2) infinite reverse; }
 
-.handle { font-size: 11.5px; color: var(--dim); margin-top: 2px; text-transform: uppercase; letter-spacing: .12em; }
+.handle { font-size: 11.5px; color: var(--dim); margin-top: 2px; letter-spacing: .12em; }
 
 .socials:empty, .links:empty { display: none; }
 .handle { margin-bottom: 12px; }
@@ -235,7 +235,7 @@ body.entered .card-wrap {
 .link:hover, .link:focus-visible { transform: translateX(5px); color: #000; box-shadow: 0 0 30px -8px var(--c1); }
 .link:hover::before, .link:focus-visible::before { transform: translateX(0) skewX(0) scaleX(1.2); }
 .link .ico { border-radius: calc(var(--r-btn, 2px) * .6); width: 34px; height: 34px; flex: none; display: grid; place-items: center; background: rgba(255, 255, 255, .06); }
-.link b { display: block; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: .1em; }
+.link b { display: block; font-weight: 800; font-size: 13px; letter-spacing: .1em; }
 .link span.sub { color: var(--dim); font-size: 11px; transition: color .15s; }
 .link:hover span.sub { color: rgba(0, 0, 0, .7); }
 .link .arrow { margin-left: auto; color: var(--c1); font-weight: 800; transition: .15s; }
@@ -258,7 +258,7 @@ body.entered .card-wrap {
 #play .i-pause, body.playing #play .i-play { display: none; }
 body.playing #play .i-pause { display: block; }
 .track { text-align: left; min-width: 0; flex: 1; }
-.track b { display: block; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.track b { display: block; font-size: 12px; font-weight: 800; letter-spacing: .08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .track span { display: block; font-size: 10px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #viz { width: 80px; height: 36px; flex: none; }
 
