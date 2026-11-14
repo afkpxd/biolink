@@ -2693,6 +2693,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ["setups", T_SHARE, ["feat:share"]],
     ["account", T_SHARE, ["feat:uimode"]],
     ["style.texteffects", T_NEW3, ["*"]],
+    ["style.name", "2026-11-14T21:58:00Z", ["nameFx:glitch", "nameFx:shimmer", "nameFx:wave", "nameFx:pulse", "nameFx:none"]],
     ["style.card", T_NEW3, ["react:soft", "react:off", "react:pulse", "react:glow", "react:bounce", "react:border", "react:all"]],
     ["discord", T_NEW3, ["feat:steam"]],
     ["discord", T_NEW4, ["feat:twitch"]],
@@ -2701,7 +2702,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   const FOLD_ID = { "Colours": "style.colours", "Card": "style.card", "Name": "style.name", "Text font": "style.text", "Buttons": "style.buttons",
     "Discord activity": "style.act", "Text effects": "style.texteffects", "Cursor": "style.cursor", "Intro": "style.intro", "Entrance": "style.entrance" };
   const PICK_SECTION = { card: "style.card", border: "style.card", name: "style.name", links: "style.buttons", socials: "style.buttons", cursor: "style.cursor",
-    enter: "style.entrance", intro: "style.intro", act: "style.act", particles: "bg", react: "style.card" };
+    enter: "style.entrance", intro: "style.intro", act: "style.act", particles: "bg", react: "style.card", nameFx: "style.name" };
   const news = { seen: {}, items: new Set(), base: {}, loaded: false, folds: {}, tabs: {}, bar: null, putTimer: 0 };
   // Where "new" starts for this person: the fixed starting point, or the last time they pressed "Clear all new".
   const newsStart = () => { const b = me.admin ? "2026-11-14T16:05:00Z" : "2026-11-14T06:00:00Z", a = news.seen.all; return a && a > b ? a : b; };
@@ -2781,8 +2782,21 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       sum.append(bang);
       d.addEventListener("toggle", () => { if (d.open) markSeen(sec); });
     }
+    // Opening one section closes the others and scrolls the panel so the new one is in the middle of the view.
+    d.addEventListener("toggle", () => {
+      if (!d.open || !foldReady || styleSearching) return;
+      d.parentElement && d.parentElement.querySelectorAll(":scope > details.fold").forEach((o) => { if (o !== d && o.open) o.open = false; });
+      const pb = d.closest(".panel-body");
+      if (!pb) return;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const top = d.getBoundingClientRect().top - pb.getBoundingClientRect().top + pb.scrollTop;
+        const room = pb.clientHeight - d.offsetHeight;
+        pb.scrollTo({ top: Math.max(0, room > 120 ? top - room / 2 : top - 64), behavior: "smooth" }); // taller than the view: line its top up under the search bar
+      }));
+    });
     return d;
   };
+  let foldReady = false, styleSearching = false; // folds only react to being opened once the panel is built, and not while a search opens several at once
   const COMMON_ICONS = ["discord", "youtube", "twitch", "instagram", "tiktok", "x", "spotify", "soundcloud", "github", "steam", "telegram", "snapchat",
     "roblox", "kick", "paypal", "cashapp", "applemusic", "reddit"].map((n) => `simple-icons:${n}`)
     .concat(["lucide:mail", "lucide:link", "lucide:globe", "lucide:music", "lucide:shopping-bag", "lucide:heart"]);
@@ -3108,56 +3122,6 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   }
 
   // ── admin: create users, reset passwords ──────────────────
-  // The admin's controls for the public /users page.
-  function usersPageSection() {
-    const box = el("div"), note = el("small", "", "loading…");
-    box.append(note);
-    fetch("/api/userspage").then((r) => r.json()).then(({ page: u }) => {
-      const cur = JSON.parse(JSON.stringify(u));
-      const text = (label, key, ph, max) => { const i = el("input"); i.type = "text"; i.value = cur[key] || ""; i.placeholder = ph; i.maxLength = max; i.addEventListener("input", () => (cur[key] = i.value)); const l = el("label", "f"); l.append(el("span", "", label), i); return l; };
-      const names = (label, key, ph) => { const i = el("input"); i.type = "text"; i.value = (cur[key] || []).join(", "); i.placeholder = ph; i.addEventListener("input", () => (cur[key] = i.value.split(/[ ,]+/).map((x) => x.replace(/^@/, "").trim().toLowerCase()).filter(Boolean))); const l = el("label", "f"); l.append(el("span", "", label), i); return l; };
-      const chipsRow = (label, key, opts) => {
-        const row = el("div", "f"), chips = el("div", "chips"); row.append(el("span", "", label), chips);
-        opts.forEach(([v, name]) => { const b = el("button", "chip", name); b.type = "button"; b.setAttribute("aria-pressed", String(cur[key] === v)); b.addEventListener("click", () => { cur[key] = v; [...chips.children].forEach((c) => c.setAttribute("aria-pressed", String(c === b))); }); chips.append(b); });
-        return row;
-      };
-      const check = (label, key) => { const l = el("label", "tg"), i = el("input"); i.type = "checkbox"; i.checked = !!cur[key]; i.addEventListener("change", () => (cur[key] = i.checked)); l.append(i, el("span", "", label)); return l; };
-      const grid = el("div", "toggles");
-      grid.append(check("Show the UID", "showUid"), check("Show @username", "showHandle"), check("Show pictures", "showPicture"), check("Show each person's background", "showBackground"),
-        check("Use each person's colours", "ownColours"), check("Show the page count", "showCount"));
-      // colours of the page itself (otherwise the admin's own accent)
-      const own = el("label", "tg"), ownBox = el("input"), pickers = el("div", "pickers"), pickEls = [];
-      ownBox.type = "checkbox"; ownBox.checked = !!cur.accent;
-      own.append(ownBox, el("span", "", "Use my own colours for the page"));
-      ["Main", "Secondary", "Highlight"].forEach((label, i) => {
-        const c = el("input"); c.type = "color"; c.value = (cur.accent || ["#cbd5e1", "#64748b", "#ffffff"])[i];
-        c.addEventListener("input", () => { cur.accent = pickEls.map((p) => p.value); ownBox.checked = true; });
-        const l = el("label", "pick"); l.append(c, el("span", "", label)); pickers.append(l); pickEls.push(c);
-      });
-      ownBox.addEventListener("change", () => { cur.accent = ownBox.checked ? pickEls.map((p) => p.value) : null; });
-      const save = el("button", "btn primary", "Save users page"), view = el("a", "btn", "Open it ↗"), msg = el("small", "", "");
-      save.type = "button"; view.href = "/users"; view.target = "_blank"; view.rel = "noopener";
-      save.addEventListener("click", async () => {
-        msg.className = ""; msg.textContent = "saving…";
-        try {
-          const r = await fetch("/api/userspage", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(cur) });
-          const d = await r.json().catch(() => ({}));
-          msg.className = r.ok ? "good" : "bad"; msg.textContent = r.ok ? "Saved. It can take up to 30 seconds to show for visitors." : d.error || "Could not save.";
-        } catch { msg.className = "bad"; msg.textContent = "Network error."; }
-      });
-      box.replaceChildren(
-        text("Title", "title", "Users", 40), text("Line under the title", "blurb", "optional", 140),
-        chipsRow("Order", "sort", [["uid", "By UID"], ["name", "By name"], ["newest", "Newest first"]]),
-        chipsRow("Layout", "layout", [["list", "List"], ["grid", "Grid"]]),
-        chipsRow("Card style", "cardStyle", [["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["bare", "No card"]]),
-        grid, own, pickers,
-        names("Pinned to the top", "pinned", "usernames, comma separated"), names("Hidden from the page", "hidden", "usernames, comma separated"),
-        pair(save, view), msg,
-      );
-    }).catch(() => { note.className = "bad"; note.textContent = "Could not load the users page settings."; });
-    return box;
-  }
-
   async function buildAdmin() {
     panel.hidden = false;
     panel.replaceChildren();
@@ -3327,7 +3291,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Create an account by hand", pair(nameIn, create), note, handout),
       section("Everyone", list),
       section("Discord bot", botBox),
-      section("Users page", el("p", "muted", "How the public list of everyone's pages looks. Changes can take up to 30 seconds to reach visitors."), usersPageSection()),
+      section("Users page", el("p", "muted", "The public list of everyone's pages is edited on the page itself: open it while logged in as admin and use the gear in the bottom-right corner (it appears when you move the mouse there)."),
+        (() => { const a = el("a", "btn primary", "Open the users page ↗"); a.href = "/users"; return a; })()),
       section("Backup", el("p", "muted", "A copy of everything the site stores: accounts (password hashes included), pages, setups, invites and settings. Keep the file private. The full backup also holds every uploaded song and picture, so it can be large."),
         pair(bkLite, bkFull), restoreUp.box,
         el("small", "", "Restoring puts every page, account and setting in the file back, replacing what is there now; anything not in the file is left alone. Logins aren't backed up, so everyone stays logged in only if their session survives. The site's free storage allows about 1,000 writes a day, so a large restore may need a second day.")),
@@ -3395,7 +3360,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   }
 
   function buildSettings() {
-    news.folds = {}; news.tabs = {};
+    news.folds = {}; news.tabs = {}; foldReady = false;
     panel.replaceChildren();
     const headRow = el("div", "panel-head");
     const close = el("button", "btn icon", "✕"); close.type = "button";
@@ -3506,10 +3471,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         group("Reacts to the beat", opt("react"), slider("Strength", () => amount("amt", "react", 3), (v) => ((P.amt = P.amt || {}).react = v), 0, 2.5, 0.05),
           el("small", "", "Follows the music when it plays through the page (the built-in tracks and your uploads). SoundCloud can't be listened to, so it doesn't drive this."))),
       fold("Picture", false, group("Shape", opt("avatar")), group("Ring around it", opt("ring"))),
-      fold("Name", false, group("Effect", opt("name")), group("Second colour of the glitch", glitchRow, el("small", "", "The colour that splits off the name on the beat and when you hover it.")), group("Font", fontTiles("nameFont", NAME_FONTS))),
+      fold("Name", false, group("Effect", opt("name")), group("Motion", opt("nameFx"), el("small", "", "Not everyone likes the glitch: Still turns off the glitch, the beat split and the entrance scramble.")), group("Second colour of the glitch", glitchRow, el("small", "", "The colour that splits off the name on the beat and when you hover it.")), group("Font", fontTiles("nameFont", NAME_FONTS))),
       fold("Text font", false, el("p", "muted", "Used for everything except your name."), fontTiles("bodyFont", BODY_FONTS)),
-      fold("Text effects", false, el("p", "muted", "How your name, tagline and bio move. Not everyone likes the glitch, so the name can be still."),
-        group("Name", opt("nameFx")), group("Tagline", opt("taglineFx")), group("Bio", opt("bioFx"))),
+      fold("Text effects", false, el("p", "muted", "How your tagline and bio move. The name's motion is under Name."),
+        group("Tagline", opt("taglineFx")), group("Bio", opt("bioFx"))),
       fold("Buttons", false, group("Link buttons", opt("links")), group("Social icons", opt("socials"))),
       fold("Discord activity", false, el("p", "muted", "The panel beside your card that shows what you're playing or listening to. It has its own look, separate from the card."),
         group("Style", opt("act")),
@@ -3560,7 +3525,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       });
       styleNone.hidden = !q || any;
     };
-    styleSearch.addEventListener("input", runStyleSearch);
+    styleSearch.addEventListener("input", () => { if (styleSearch.value.trim()) styleSearching = true; else setTimeout(() => (styleSearching = false), 150); runStyleSearch(); });
 
     // background
     const fxGrid = el("div", "toggles");
@@ -4143,6 +4108,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     clear.addEventListener("click", () => { clearAllNew(); buildSettings(); });
     bar.append(el("b", "news-sq", "!"), el("span", "", "Yellow marks show what's new since you last looked."), clear);
     news.bar = bar; refreshMarks();
+    setTimeout(() => (foldReady = true), 120);
 
     // footer
     const foot = el("div", "panel-foot");

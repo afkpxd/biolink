@@ -20,7 +20,6 @@
 ::view-transition-new(root) { animation: vt-in .5s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes vt-out { to { opacity: 0; transform: scale(1.025); filter: blur(8px); } }
 @keyframes vt-in { from { opacity: 0; transform: scale(.975); filter: blur(10px); } }
-::view-transition-group(user-open) { animation-duration: .55s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
 @media (prefers-reduced-motion: reduce) { @view-transition { navigation: none; } }
   body { overflow-y: auto; cursor: auto; min-height: 100%; }
   a, button { cursor: pointer; }
@@ -76,6 +75,8 @@
   .who span { display: block; margin-top: 2px; font-size: 11.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .arrow { color: var(--c1); font-weight: 800; transition: transform .15s; }
   .list a:hover .arrow { transform: translate(3px, -3px); }
+  .list li.is-hidden a { opacity: .42; }
+  .list li.is-hidden .who span::after { content: "  ·  hidden"; color: #ffd23f; }
   .state { text-align: center; color: var(--dim); font-size: 12px; padding: 24px 0; }
   @media (prefers-reduced-motion: reduce) { .list a { animation: none; } }
 </style>
@@ -92,31 +93,33 @@
   <p class="state" id="state">loading…</p>
 </main>
 <script>
-(async () => {
+// Builds the list from the page's settings (cfg) and the people. The admin's editor (users-admin.js) calls render() again as settings change.
+(() => {
   const $ = (id) => document.getElementById(id);
-  try {
-    const d = await (await fetch("/api/directory")).json();
-    const cfg = d.page || {};
-    const list = $("list"), main = $("main");
-    // the admin's settings for this page
-    if (cfg.title) { $("title").textContent = cfg.title; document.title = cfg.title; }
-    if (cfg.blurb) { $("blurb").textContent = cfg.blurb; $("blurb").hidden = false; }
+  const state = { cfg: {}, people: [], host: "", accent: null };
+  function render(editing) {
+    const cfg = state.cfg || {}, list = $("list"), main = $("main");
+    $("title").textContent = cfg.title || "Users"; document.title = cfg.title || "Users";
+    $("blurb").textContent = cfg.blurb || ""; $("blurb").hidden = !cfg.blurb;
     main.classList.toggle("grid", cfg.layout === "grid");
     main.dataset.card = cfg.cardStyle || "glass";
-    if (Array.isArray(cfg.accent)) cfg.accent.forEach((c, k) => document.documentElement.style.setProperty(`--c${k + 1}`, c));
-    else if (Array.isArray(d.accent)) document.documentElement.style.setProperty("--c1", d.accent[0]);
-    let people = d.people.slice();
+    const root = document.documentElement.style;
+    if (Array.isArray(cfg.accent)) cfg.accent.forEach((c, k) => root.setProperty(`--c${k + 1}`, c));
+    else { ["--c1", "--c2", "--c3"].forEach((v) => root.removeProperty(v)); if (Array.isArray(state.accent)) root.setProperty("--c1", state.accent[0]); }
+    const hidden = Array.isArray(cfg.hidden) ? cfg.hidden : [];
+    let people = state.people.filter((p) => editing || !hidden.includes(p.username));
     if (cfg.sort === "name") people.sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base" }));
     else if (cfg.sort === "newest") people.sort((a, b) => b.uid - a.uid);
+    else people.sort((a, b) => a.uid - b.uid);
     const pinned = Array.isArray(cfg.pinned) ? cfg.pinned : [];
     people = [...pinned.map((n) => people.find((p) => p.username === n)).filter(Boolean), ...people.filter((p) => !pinned.includes(p.username))];
     const on = (k) => cfg[k] !== false;
+    list.replaceChildren();
     people.forEach((p, i) => {
       const li = document.createElement("li"), a = document.createElement("a");
+      li.classList.toggle("is-hidden", hidden.includes(p.username));
       a.href = p.uid === 1 ? "/" : `/${p.username}`;
       a.style.setProperty("--i", Math.min(i, 20));
-      // the card that is clicked grows into the page's opening screen (browsers that can do page-to-page transitions)
-      a.addEventListener("click", () => { a.style.viewTransitionName = "user-open"; });
       const uid = document.createElement("span"); uid.className = "uid"; uid.textContent = `UID ${p.uid}`; uid.hidden = !on("showUid");
       const pic = document.createElement("span"); pic.className = "pic"; pic.hidden = !on("showPicture");
       if (p.avatar) pic.style.backgroundImage = `url("${p.avatar}")`; else pic.textContent = (p.name || p.username)[0];
@@ -132,14 +135,29 @@
         if (p.bg) back.style.backgroundImage = `url("${p.bg}")`;
         else if (on("ownColours") && Array.isArray(p.accent)) back.style.background = `radial-gradient(ellipse at 20% 50%, color-mix(in srgb, ${p.accent[0]} 38%, #050505), #050505 70%), linear-gradient(90deg, #050505, color-mix(in srgb, ${p.accent[1]} 22%, #050505))`;
       }
+      // the clicked card grows into the page it opens: where it is now is remembered for the next page (index.html draws the rest)
+      a.addEventListener("click", () => {
+        if (editing) return;
+        const r = a.getBoundingClientRect(), c = getComputedStyle(a);
+        try { sessionStorage.setItem("biolink.grow", JSON.stringify({ href: a.getAttribute("href"), x: r.left, y: r.top, w: r.width, h: r.height, bg: p.bg || "", c1: c.getPropertyValue("--c1").trim(), c2: c.getPropertyValue("--c2").trim(), t: Date.now() })); } catch {}
+      });
       a.append(back, uid, pic, who, arrow);
       li.append(a); list.append(li);
     });
-    $("count").textContent = `${people.length} ${people.length === 1 ? "page" : "pages"} on ${d.host}`;
+    $("count").textContent = `${people.filter((p) => !hidden.includes(p.username)).length} ${people.length === 1 ? "page" : "pages"} on ${state.host}`;
     $("count").hidden = !on("showCount");
     $("state").hidden = true;
-  } catch { $("state").textContent = "Couldn't load the list. Reload to try again."; }
+  }
+  async function load(all) {
+    const d = await (await fetch(`/api/directory${all ? "?all=1" : ""}`)).json();
+    state.cfg = d.page || {}; state.people = d.people || []; state.host = d.host || ""; state.accent = d.accent || null;
+    render(!!all);
+    return d;
+  }
+  window.UsersPage = { state, render, load };
+  load(false).catch(() => { $("state").textContent = "Couldn't load the list. Reload to try again."; });
 })();
 </script>
+<script src="/users-admin.js" defer></script>
 </body>
 </html>

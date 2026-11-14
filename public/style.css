@@ -1122,7 +1122,8 @@ body[data-name-fx="shimmer"] .name::before {
   opacity: 1; -webkit-text-fill-color: transparent; color: transparent; animation: shimmer 3.4s linear infinite;
   background: linear-gradient(100deg, transparent 38%, rgba(255, 255, 255, .85) 50%, transparent 62%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text;
 }
-body[data-name-fx="wave"] .name .ch { display: inline-block; animation: wave 1.8s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 90ms); }
+/* each letter carries its own copy of the name's fill, because a text-clipped background doesn't paint through letters that are animating */
+body[data-name-fx="wave"] .name .ch { display: inline-block; background: inherit; -webkit-background-clip: text; background-clip: text; animation: wave 1.8s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 90ms); }
 body[data-name-fx="wave"] .name::before, body[data-name-fx="wave"] .name::after { display: none; }
 body[data-name-fx="pulse"] .name { transform: translateZ(40px) scale(calc(1 + var(--beat) * .07)); }
 /* tagline */
@@ -1189,9 +1190,6 @@ body[data-react="all"] { --r-scale: .045; --r-glow: 130px; --r-lift: 9px; --r-bo
 .hist-acts .btn { padding: 6px 12px; font-size: 10px; }
 .hist-banner { padding: 10px 12px; border: 1px solid #ffd23f; background: rgba(255, 210, 63, .1); display: grid; gap: 8px; font-size: 11px; }
 .hist-banner[hidden] { display: none; }
-/* moving from a user's card on /users into their page: the card grows into the page's opening screen */
-#enter { view-transition-name: user-open; }
-::view-transition-group(user-open) { animation-duration: .55s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
 
 /* live on Twitch */
 .live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #ff3b3b; box-shadow: 0 0 10px #ff3b3b; animation: pulse 1.4s ease-in-out infinite; vertical-align: 1px; }

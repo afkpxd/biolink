@@ -458,9 +458,11 @@ async function api(request, env, ctx, url) {
     const adminCfg = (await env.KV.get(keyFor(env, "config", admin), "json")) || {};
     const accent = Array.isArray(adminCfg.accent) && /^#[0-9a-f]{6}$/i.test(adminCfg.accent[0]) ? adminCfg.accent : null;
     const upage = cleanUsersPage(await env.KV.get("userspage", "json"));
-    const shown = people.filter((p) => !upage.hidden.includes(p.username));
+    // The admin editing the page sees everyone (the hidden ones too), always fresh.
+    const all = url.searchParams.get("all") === "1" && !!me && me.admin;
+    const shown = all ? people : people.filter((p) => !upage.hidden.includes(p.username));
     const res = json({ people: shown, accent, host: url.host, page: upage });
-    res.headers.set("cache-control", "public, max-age=30");
+    res.headers.set("cache-control", all ? "private, no-store" : "public, max-age=30");
     return res;
   }
 

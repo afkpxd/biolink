@@ -97,7 +97,7 @@ Each person then opens Settings → Connections → Steam, pastes their profile 
 
 - **History:** every Save keeps a compressed copy of that page (the last 40). Settings → History lists them with what changed; Preview shows one in the editor without saving, Revert puts it live (and the version it replaced stays in the list).
 - **Rate limits:** login (6 wrong tries per person per 10 minutes, 30 per address), invite checks and sign-ups, password changes, uploads, SoundCloud and Steam lookups, and saves are all limited per person or address. The counters live in KV with an expiry.
-- **Users page:** the admin controls the public `/users` page (title, line under it, order, list or grid, card style, what to show, pinned and hidden people, colours) from the admin panel.
+- **Users page:** the admin edits the public `/users` page on the page itself: logged in as admin, move the mouse to the bottom-right corner, press the gear and a settings panel opens (title, line under it, order, list or grid, card style, what to show, pinned and hidden people, colours). The list changes live as you edit; Save publishes.
 
 ## Twitch "live now"
 

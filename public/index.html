@@ -25,6 +25,32 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<script>
+// Arriving from the /users list: the card that was clicked is drawn where it was, then grows to fill the screen and fades away.
+(function () {
+  try {
+    var raw = sessionStorage.getItem("biolink.grow");
+    if (!raw) return;
+    sessionStorage.removeItem("biolink.grow");
+    var g = JSON.parse(raw), hex = /^#[0-9a-f]{6}$/i;
+    if (!g || Date.now() - g.t > 6000 || g.href !== location.pathname || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    var c1 = hex.test(g.c1) ? g.c1 : "#cbd5e1", c2 = hex.test(g.c2) ? g.c2 : "#64748b";
+    var d = document.createElement("div");
+    d.setAttribute("aria-hidden", "true");
+    d.style.cssText = "position:fixed;z-index:40;pointer-events:none;overflow:hidden;border-left:3px solid " + c1 + ";box-sizing:border-box;" +
+      "left:" + (+g.x) + "px;top:" + (+g.y) + "px;width:" + (+g.w) + "px;height:" + (+g.h) + "px;" +
+      "background:radial-gradient(ellipse at 20% 50%,color-mix(in srgb," + c1 + " 38%,#050505),#050505 70%),linear-gradient(90deg,#050505,color-mix(in srgb," + c2 + " 22%,#050505));" +
+      "transition:left .6s cubic-bezier(.2,.8,.2,1),top .6s cubic-bezier(.2,.8,.2,1),width .6s cubic-bezier(.2,.8,.2,1),height .6s cubic-bezier(.2,.8,.2,1),opacity .45s ease .5s;";
+    if (/^\/api\/bgthumb\?u=[a-z0-9_]+&v=[\w-]+$/.test(g.bg || "")) { d.style.backgroundImage = 'url("' + g.bg + '")'; d.style.backgroundSize = "cover"; d.style.backgroundPosition = "center"; }
+    document.body.appendChild(d);
+    void d.offsetWidth; // the starting position has to be laid out before it can move
+    setTimeout(function () {
+      d.style.left = "0"; d.style.top = "0"; d.style.width = "100vw"; d.style.height = "100vh"; d.style.opacity = "0";
+    }, 40);
+    setTimeout(function () { d.remove(); }, 1500);
+  } catch (e) {}
+})();
+</script>
 <div id="bgimg" aria-hidden="true" hidden></div>
 <canvas id="bg" aria-hidden="true"></canvas>
 <canvas id="fx" aria-hidden="true"></canvas>
