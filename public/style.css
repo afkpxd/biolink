@@ -753,7 +753,11 @@ body.playing #mini-btn .on { display: block; }
 
 /* invite page and welcome guide */
 .joining #dock, .joining #me { display: none !important; }
-.join { position: fixed; inset: 0; z-index: 18; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, .5); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.join { position: fixed; inset: 0; z-index: 18; display: flex; background: rgba(0, 0, 0, .5); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+/* the invitation sits above the zoomed example and can slide onto its edge, but never blocks clicks around it */
+.join-main { flex: 1 1 520px; min-width: 0; display: grid; place-items: center; padding: 20px; position: relative; z-index: 6; pointer-events: none; }
+.join-side ~ .join-main { flex: 0 0 min(540px, 44vw); }
+.join-main .join-card { pointer-events: auto; transition: transform .5s cubic-bezier(.2, .8, .2, 1); }
 .join-card {
   width: min(430px, 100%); padding: 26px 24px 22px; text-align: center; position: relative;
   background: rgba(7, 7, 9, .94); border: 1px solid var(--c1); box-shadow: 0 0 60px -18px var(--c1), 0 40px 90px -20px #000; animation: fadeup .3s ease;
@@ -776,3 +780,33 @@ body.playing #mini-btn .on { display: block; }
 .wiz-title { font-size: 14px; font-weight: 800; letter-spacing: .02em; text-transform: none; color: var(--text); }
 .sel { width: 100%; padding: 9px 10px; font: inherit; color: var(--text); background: rgba(255, 255, 255, .05); border: 1px solid var(--line); border-radius: 0; }
 .sel option { background: #111; }
+
+/* examples on the invite page */
+.join-side { position: relative; flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.demo-track {
+  position: absolute; inset: 0;
+  -webkit-mask-image: linear-gradient(transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(transparent, #000 12%, #000 88%, transparent);
+}
+.demo {
+  position: absolute; left: 50%; top: 0; overflow: hidden; cursor: pointer; background: #050505;
+  border: 1px solid var(--line); box-shadow: 0 24px 60px -24px #000; transition: border-color .15s, box-shadow .15s;
+}
+.demo:hover, .demo:focus-visible { border-color: var(--c1); box-shadow: 0 0 40px -10px var(--c1), 0 24px 60px -24px #000; outline: 0; }
+.demo::after { content: ""; position: absolute; inset: 0; } /* catches the click, so the frame underneath never gets it */
+.demo-frame { width: 1120px; height: 630px; border: 0; transform-origin: 0 0; pointer-events: none; display: block; background: #050505; }
+.demo-label { position: absolute; left: 8px; bottom: 8px; z-index: 1; padding: 3px 8px; font-size: 10.5px; font-weight: 800; letter-spacing: .06em; background: rgba(0, 0, 0, .7); color: var(--text); }
+.demo-cap { position: absolute; top: 16px; left: 0; right: 0; z-index: 2; text-align: center; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); pointer-events: none; }
+.demo-dim { position: absolute; inset: 0; z-index: 4; background: rgba(0, 0, 0, .62); opacity: 0; transition: opacity .4s ease; }
+.demo-dim.on { opacity: 1; }
+.demo-zoom {
+  position: absolute; left: 12.5%; top: 12.5%; width: 75%; height: 75%; z-index: 5; overflow: hidden; background: #050505;
+  transform-origin: 0 0; transition: transform .5s cubic-bezier(.2, .8, .2, 1);
+  border: 1px solid var(--c1); box-shadow: 0 0 90px -24px var(--c1), 0 40px 110px -20px #000;
+}
+.demo-big { width: 100%; height: 100%; border: 0; display: block; }
+.demo-back { position: absolute; top: 14px; left: 14px; z-index: 4; background: rgba(0, 0, 0, .75); }
+.demo-note { position: absolute; bottom: 12px; left: 50%; translate: -50% 0; z-index: 4; padding: 4px 10px; font-size: 10.5px; letter-spacing: .06em; color: var(--dim); background: rgba(0, 0, 0, .7); white-space: nowrap; pointer-events: none; }
+@media (max-width: 899px) { .join-side { display: none; } }
+
+/* inside an example frame the page is look-only */
+.embed #dock, .embed #me, .embed #mini, .embed #gear, .embed #admin { display: none !important; }

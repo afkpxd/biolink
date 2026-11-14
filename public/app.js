@@ -39,6 +39,10 @@
   // /join/<secret> is an invite link: a blank page with the sign-up steps on top.
   const JOIN = (/^\/join\/([a-f0-9]{40})\/?$/.exec(location.pathname) || [])[1] || "";
   if (JOIN) document.documentElement.classList.add("joining");
+  // ?embed=1 inside a frame: the page runs and animates as normal, but is look-only: no sound,
+  // no login, no view count, and nothing on it can be clicked through.
+  const EMBED = /[?&]embed=1\b/.test(location.search) && window.top !== window.self;
+  if (EMBED) document.documentElement.classList.add("embed");
   const PAGE = JOIN ? "" : (location.pathname.split("/")[1] || "").toLowerCase();
   const OWNER = String(window.PROFILE.username || "").toLowerCase();
   const Q = PAGE ? `?u=${encodeURIComponent(PAGE)}` : "";
@@ -46,7 +50,7 @@
   let pageUid = null; // set by the server once the page's settings arrive
   const BASE = merge(DEFAULTS, JOIN || (PAGE && PAGE !== OWNER)
     ? { ...window.PROFILE, username: JOIN ? "you" : PAGE, displayName: JOIN ? "your name" : PAGE, avatar: "", uid: "", tagline: "", bio: [], location: "",
-      socials: [], links: [], discordId: "", music: { track: "phonk" }, ...(JOIN ? { show: { enter: false, presence: false } } : {}) }
+      socials: [], links: [], discordId: "", music: { track: JOIN ? "off" : "phonk" }, ...(JOIN ? { show: { enter: false, presence: false } } : {}) }
     : window.PROFILE);
   let P = clone(BASE);
   let me = { user: null }; // who is logged in, filled from /api/me
@@ -298,7 +302,7 @@
   // ── view counter ──────────────────────────────────────────
   (async () => {
     try {
-      if (JOIN) return; // the invite page is nobody's page, so it counts no views
+      if (JOIN || EMBED) return; // the invite page is nobody's page, and examples are not visits
       const seen = sessionStorage.getItem(`seen:${PAGE}`);
       const r = await fetch(`/api/views${Q}`, { method: seen ? "GET" : "POST" });
       const { views } = await r.json();
@@ -1079,6 +1083,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     }
   }
   async function setPlaying(on) {
+    if (EMBED) return;
     initAudio();
     if (trackKey !== wantKey()) loadTrack();
     if (P.music.track === "off") on = false;
@@ -1321,9 +1326,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     loadPresence();
     // Get the SoundCloud player ready now, so the click to enter can start it straight away
     // (browsers only allow sound to start during a click).
-    if (P.music.track === "soundcloud") { initAudio(); loadTrack(); }
+    if (P.music.track === "soundcloud" && !EMBED) { initAudio(); loadTrack(); }
     const boot = $("boot");
-    const skipSplash = P.show.enter === false || location.hash === "#welcome";
+    const skipSplash = P.show.enter === false || location.hash === "#welcome" || EMBED;
     if (!reduced && P.show.boot && !skipSplash) {
       for (const line of P.boot || []) {
         const row = el("div", "", `> ${line}`);
@@ -1343,6 +1348,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (!reduced && clicked) burst(x || innerWidth / 2, y || innerHeight / 2, 80, 9);
     scramble();
     if (clicked) { setPlaying(true); return; }
+    if (EMBED) return; // an example never starts sound
     // Browsers refuse to start sound until the visitor does something, so with no splash
     // the music starts on their first click or key press on the page.
     const start = (e) => {
@@ -1354,10 +1360,98 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   }
   $("enter").addEventListener("click", (e) => enterNow(true, e.clientX, e.clientY), { once: true });
 
+  // Three random pages scroll upward on the left of the invite page, as examples of what a page can
+  // look like. Each is the real page in a frame (so everything animates), in look-only embed mode.
+  async function showcase(box, card) {
+    if (innerWidth < 900) return;
+    let people = [];
+    try { people = (await (await fetch("/api/directory")).json()).people || []; } catch {}
+    const real = people.slice().sort(() => Math.random() - 0.5).slice(0, 3);
+    if (!real.length) return;
+    const picks = real.slice();
+    while (picks.length < 3) picks.push(real[picks.length % real.length]); // fewer than three pages: repeat them
+    const side = el("div", "join-side"), track = el("div", "demo-track");
+    side.append(track, el("div", "demo-cap", "Pages made here · click one to look around"));
+    box.prepend(side);
+    const src = (p) => `${p.uid === 1 ? "/" : `/${p.username}`}?embed=1`;
+    const frame = (p, extra) => {
+      const f = document.createElement("iframe");
+      f.src = src(p); f.title = `@${p.username}'s page (example)`; f.tabIndex = -1;
+      f.setAttribute("sandbox", "allow-scripts allow-same-origin"); // no popups, no leaving the frame
+      f.setAttribute("referrerpolicy", "no-referrer");
+      if (extra) f.className = extra;
+      return f;
+    };
+    const FW = 1120, FH = 630, GAP = 26; // each example is a 16:9 window onto the page
+    let hover = false, zoomed = false, off = 0, w = 320, h = 270, pitch = 330;
+    const items = picks.map((p) => {
+      const d = el("div", "demo"); d.tabIndex = 0; d.setAttribute("role", "button"); d.setAttribute("aria-label", `Look around @${p.username}'s page`);
+      d.append(frame(p, "demo-frame"), el("span", "demo-label", `@${p.username}`));
+      d.addEventListener("click", () => zoom(p, d));
+      d.addEventListener("keydown", (e) => { if (e.key === "Enter") zoom(p, d); });
+      track.append(d);
+      return d;
+    });
+    const layout = () => {
+      const V = side.clientHeight, W = side.clientWidth;
+      w = Math.max(260, Math.min(520, W - 90)); h = Math.round((w * FH) / FW);
+      pitch = Math.max(h + GAP, Math.ceil(V / 2) + 14); // keeps the wrap-around out of sight
+      items.forEach((d) => { d.style.width = `${w}px`; d.style.height = `${h}px`; d.firstChild.style.transform = `scale(${w / FW})`; });
+    };
+    layout(); addEventListener("resize", layout);
+    side.addEventListener("pointerenter", () => (hover = true)); side.addEventListener("pointerleave", () => (hover = false));
+    let last = performance.now();
+    const tick = (now) => {
+      if (!box.isConnected) return;
+      const dt = Math.min(64, now - last); last = now;
+      const L = items.length * pitch;
+      if (!hover && !zoomed && !reduced) off = (off + dt * 0.03) % L;
+      // Items are only moved with transforms, never re-inserted, so the frames never reload.
+      items.forEach((d, i) => { const y = ((((i * pitch - off) % L) + L) % L) - pitch; d.style.transform = `translate(-50%, ${y.toFixed(1)}px)`; });
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    // Click: the example grows out of its place to a centred window of 75% of the screen, still live,
+    // and the invitation slides up or down onto that window's top or bottom edge.
+    function zoom(p, srcEl) {
+      if (zoomed) return;
+      zoomed = true;
+      const dim = el("div", "demo-dim"), z = el("div", "demo-zoom"), back = el("button", "btn demo-back", "← Back"); back.type = "button";
+      z.append(frame(p, "demo-big"), back, el("span", "demo-note", "Example only · its links are switched off"));
+      box.append(dim, z);
+      const toItem = () => {
+        const r0 = srcEl.getBoundingClientRect(), r1 = z.getBoundingClientRect();
+        z.style.transform = `translate(${r0.left - r1.left}px, ${r0.top - r1.top}px) scale(${r0.width / r1.width}, ${r0.height / r1.height})`;
+        return r0;
+      };
+      z.style.transition = "none";
+      const r0 = toItem();
+      void z.offsetWidth; z.style.transition = "";
+      // Clicked in the upper half: the invitation goes to the bottom edge, otherwise to the top edge.
+      const r1 = { top: box.clientHeight * 0.125, bottom: box.clientHeight * 0.875 }, H = box.clientHeight, hc = card.offsetHeight / 2;
+      const edge = r0.top + r0.height / 2 < H / 2 ? r1.bottom : r1.top;
+      card.style.transform = `translateY(${Math.min(H - hc - 10, Math.max(hc + 10, edge)) - H / 2}px)`;
+      let opened = false;
+      const open = () => { if (opened) return; opened = true; z.classList.add("on"); dim.classList.add("on"); z.style.transform = "none"; };
+      requestAnimationFrame(() => requestAnimationFrame(open)); setTimeout(open, 80); // the timer covers a page whose frames are paused
+      let closing = false;
+      const close = () => {
+        if (closing) return; closing = true;
+        z.classList.remove("on"); dim.classList.remove("on");
+        toItem(); card.style.transform = "";
+        removeEventListener("keydown", esc);
+        setTimeout(() => { z.remove(); dim.remove(); zoomed = false; }, 520);
+      };
+      const esc = (e) => { if (e.key === "Escape") close(); };
+      back.addEventListener("click", close); dim.addEventListener("click", close); addEventListener("keydown", esc);
+      back.focus();
+    }
+  }
+
   // ── invite page: three short steps, then straight into the welcome guide ──
   async function runJoin() {
-    const box = el("div", "join"), card = el("div", "join-card");
-    box.append(card); document.body.append(box);
+    const box = el("div", "join"), main = el("div", "join-main"), card = el("div", "join-card");
+    main.append(card); box.append(main); document.body.append(box);
     const say = (title, text, ...kids) => card.replaceChildren(el("h2", "", title), ...(text ? [el("p", "muted", text)] : []), ...kids);
     say("One moment…", "Checking your invite.");
     let info;
@@ -1370,6 +1464,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         return;
       }
     } catch { say("Can't reach the site", "Check your connection and reload."); return; }
+    showcase(box, card); // examples on the left, now that the invite is known to be good
     const state = { name: "", password: "" };
     const dots = (n) => { const d = el("div", "steps"); ["Welcome", "Username", "Password"].forEach((l, i) => d.append(el("span", i === n ? "on" : i < n ? "done" : "", `${i + 1}`))); return d; };
     const nav = (okLabel, onNext, onBack) => {
@@ -1417,6 +1512,13 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   }
   if (JOIN) runJoin();
 
+  if (EMBED) {
+    // Links, buttons and forms do nothing in an example, whatever the visitor presses.
+    document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("a, button, input, summary")) { e.preventDefault(); e.stopPropagation(); } }, true);
+    document.addEventListener("submit", (e) => e.preventDefault(), true);
+    document.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }, true);
+  }
+
   // ── account: who is logged in ─────────────────────────────
   const mayEdit = () => !!me.user && !me.mustChange && (me.admin || me.user === pageName);
   // Picture and name in the top-right corner while logged in; nothing when logged out.
@@ -1436,7 +1538,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (pic) av.style.backgroundImage = `url("${String(pic).replace(/["\\\n\r]/g, "")}")`;
     else av.textContent = name[0];
   }
-  fetch("/api/me").then((r) => r.json()).then(async (d) => {
+  (EMBED ? Promise.resolve({ user: null }) : fetch("/api/me").then((r) => r.json())).then(async (d) => {
     if (!d || !d.user) return;
     me = d; drawMe();
     if (location.hash === "#welcome" && mayEdit()) { await remote; runWelcome(); }
@@ -1833,7 +1935,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   // ── welcome guide: five short steps that set up a new page ──
   function runWelcome() {
     panel.hidden = false;
-    const STEPS = ["Name", "Picture", "Look", "Links", "Done"];
+    const STEPS = ["Name", "Picture", "Look", "Song", "Links", "Done"];
     let step = 0;
     const draw = () => {
       panel.replaceChildren();
@@ -1883,6 +1985,42 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         // choosing a colour changes the background thumbnails, so redraw them when it changes
         themes.addEventListener("click", () => setTimeout(() => Object.keys(SCENES).forEach((k, i) => { const url = bg.thumb(k), cell = scenes.children[i]; if (url && cell) cell.firstChild.style.background = `center / cover url("${url}")`; }), 60));
       } else if (step === 3) {
+        const TRACK_CHOICES = [["off", "No music"], ["phonk", "phonk.exe"], ["synthwave", "Night drive"], ["ambient", "Midnight drift"], ["soundcloud", "SoundCloud"], ["custom", "Your upload"]];
+        // SoundCloud link
+        const scNote = el("small", "", "Paste the link to a public SoundCloud track.");
+        const scIn = text(() => P.music.soundcloud, (v) => {
+          P.music.soundcloud = v.trim(); scNote.classList.remove("bad");
+          scNote.textContent = !v.trim() ? "" : scUrl(v) ? "loading track…" : "That doesn't look like a SoundCloud track link.";
+        }, "https://soundcloud.com/artist/track");
+        scStatus = (msg, problem) => { scNote.textContent = msg; scNote.classList.toggle("bad", !!problem); };
+        scInfo = (snd) => { P.music.title = snd.title || ""; P.music.artist = (snd.user && snd.user.username) || ""; scNote.classList.remove("bad"); scNote.textContent = `Loaded ${P.music.title}.`; changed(); };
+        const scBox = el("div", "sub"); scBox.append(row("SoundCloud track link", scIn), scNote);
+        // their own file
+        const up = upload("Upload a song", "audio/*", async (f, note) => {
+          if (f.size > 20 * 1024 * 1024) { note.textContent = "Too large — the limit is 20 MB."; return; }
+          note.textContent = `uploading ${f.name}…`;
+          try {
+            const r = await fetch("/api/track", { method: "PUT", headers: { "content-type": f.type || "audio/mpeg" }, body: f });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) { note.textContent = d.error || "Upload failed."; return; }
+            P.music.track = "custom"; P.music.src = d.src;
+            const bits = f.name.replace(/\.[^.]+$/, "").replace(/_/g, " ").split(/\s+[-–—]\s+/).map((b) => b.trim()).filter(Boolean);
+            P.music.title = bits.length > 1 ? bits[1] : bits[0] || f.name;
+            if (bits.length > 1) P.music.artist = bits[0];
+            try { const ms = await measureLoudness(await f.arrayBuffer()); P.music.lufs = Math.round(ms.lufs * 10) / 10; P.music.gainDb = gainFor(ms); } catch {}
+            changed(); setPlaying(true); draw();
+          } catch { note.textContent = "Network error during upload."; }
+        });
+        if (P.music.src) up.note.textContent = P.music.title ? `Uploaded: ${P.music.title}` : "A song is uploaded.";
+        const upBox = el("div", "sub"); upBox.append(group("Your song", up), el("small", "", "Up to 20 MB. It is levelled to a standard loudness automatically."));
+        const showBoxes = () => { scBox.hidden = P.music.track !== "soundcloud"; upBox.hidden = P.music.track !== "custom"; };
+        const kind = choices(TRACK_CHOICES, () => P.music.track, (v) => { P.music.track = v; showBoxes(); if (v !== "off") setPlaying(true); });
+        showBoxes();
+        pane.append(el("h3", "wiz-title", "Pick a song"),
+          el("p", "muted", "Nothing plays until you choose something. After that, the speaker in the top left corner pauses it and sets the volume."),
+          section("Track", kind), scBox, upBox,
+          el("small", "", "Lyrics and more tracks are in the gear → Music later."));
+      } else if (step === 4) {
         pane.append(el("h3", "wiz-title", "Add your links"), el("p", "muted", "Paste a link and the icon is picked for you. Skip it if you want."),
           section("Link buttons", listEditor("links", "link", "Add link button")), section("Social icons", listEditor("socials", "social", "Add social icon")));
       } else {

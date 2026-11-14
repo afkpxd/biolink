@@ -110,7 +110,7 @@ async function createUser(env, name, password, mustChange) {
   const uid = top + 1;
   const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
   await env.KV.put(`user:${name}`, JSON.stringify({ name, uid, salt, hash: await hashPassword(password, salt), mustChange, sv: 1, created: Date.now() }));
-  await env.KV.put(`config:${name}`, JSON.stringify({ username: name, displayName: name, uid: String(uid) }));
+  await env.KV.put(`config:${name}`, JSON.stringify({ username: name, displayName: name, uid: String(uid), music: { track: "off" } }));
   return uid;
 }
 
@@ -193,6 +193,24 @@ async function api(request, env, ctx, url) {
     await env.KV.put(`user:${me.user}`, JSON.stringify(rec));
     await env.KV.put(`session:${me.token}`, JSON.stringify({ user: me.user, sv: rec.sv }), { expirationTtl: SESSION_SECONDS });
     return json({ ok: true });
+  }
+
+  // The public list of everyone with a page, in UID order, for /users. Only what each page already shows.
+  if (path === "directory" && read) {
+    const names = [admin, ...(await env.KV.list({ prefix: "user:" })).keys.map((k) => k.name.slice(5))];
+    const people = (await Promise.all(names.map(async (n) => {
+      const cfg = (await env.KV.get(keyFor(env, "config", n), "json")) || {};
+      const rec = n === admin ? { uid: 1 } : (await env.KV.get(`user:${n}`, "json")) || {};
+      const av = typeof cfg.avatar === "string" ? cfg.avatar : "";
+      // Pictures stored in the settings can be big, so only small ones travel in this list.
+      const avatar = /^(\/api\/image\?v=[a-z0-9]+|https:\/\/[^\s"'()\\]+)$/.test(av) ||(av.startsWith("data:image/") && av.length < 60_000) ? av : (n === admin && !av ? "/avatar.webp" : "");
+      return { uid: Number(rec.uid) || 0, username: n, name: typeof cfg.displayName === "string" && cfg.displayName.trim() ? cfg.displayName.trim().slice(0, 60) : n, avatar };
+    }))).filter((p) => p.uid).sort((x, y) => x.uid - y.uid);
+    const adminCfg = (await env.KV.get(keyFor(env, "config", admin), "json")) || {};
+    const accent = Array.isArray(adminCfg.accent) && /^#[0-9a-f]{6}$/i.test(adminCfg.accent[0]) ? adminCfg.accent : null;
+    const res = json({ people, accent, host: url.host });
+    res.headers.set("cache-control", "public, max-age=30");
+    return res;
   }
 
   // ── invites ───────────────────────────────────────────────
