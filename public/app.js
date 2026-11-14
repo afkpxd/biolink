@@ -1604,7 +1604,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     analyser.fftSize = 512; analyser.smoothingTimeConstant = 0.6;
     analyser.minDecibels = -75; analyser.maxDecibels = -6; // default -30 ceiling clips on a loud 808
     freq = new Uint8Array(analyser.frequencyBinCount);
-    master.connect(analyser); analyser.connect(ctx.destination);
+    // The visualiser listens before the volume control, so it shows the same at any volume.
+    master.connect(ctx.destination);
+    const quiet = ctx.createGain(); quiet.gain.value = 0; analyser.connect(quiet); quiet.connect(ctx.destination); // keeps the analyser running without adding sound
   }
   function loadTrack() {
     if (stopTrack) stopTrack();
@@ -1613,7 +1615,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const m = P.music;
     if (m.track === "off") return;
     const out = ctx.createGain();
-    out.connect(master);
+    out.connect(master); out.connect(analyser);
     trackOut = out;
     if (m.track === "custom") out.gain.value = Math.pow(10, trimDb() / 20);
     if (m.track === "soundcloud") {
