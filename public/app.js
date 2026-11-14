@@ -2283,6 +2283,45 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       prevNote.textContent = failed.length ? `Done, with problems — ${failed.join("; ")}` : `Done: ${names.length === 1 ? "pictures for @" + names[0] : names.length + " pages"} updated (${PREVIEW_KINDS.map((k) => k.label).join(", ")}).`;
       if (btn) btn.textContent = btn.dataset.label || btn.textContent;
     };
+    // Discord bot: who may use /invite, and registering the slash commands with Discord
+    const botBox = el("div", "sub");
+    botBox.append(el("small", "", "loading…"));
+    const drawBot = async () => {
+      let d, mine = null;
+      try { d = await post("/api/bot", "GET"); } catch (e) { botBox.replaceChildren(el("small", "bad", e.message)); return; }
+      try { const r = await fetch("/api/discord"); if (r.ok) { const j = await r.json(); if (j.linked) mine = j.id; } } catch {}
+      const msg = el("small", "", "");
+      const status = (ok, text) => el("small", ok ? "good" : "bad", `${ok ? "✓" : "✗"} ${text}`);
+      const url = el("code", "", d.interactionsUrl), copy = el("button", "btn", "Copy"); copy.type = "button";
+      copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(d.interactionsUrl); copy.textContent = "Copied"; } catch { copy.textContent = "Select it"; } });
+      const idIn = field("text", "Discord user ID", "off"); idIn.value = d.inviteUser; idIn.maxLength = 25;
+      const save = el("button", "btn", "Save"); save.type = "button";
+      const store = async () => {
+        msg.className = ""; msg.textContent = "saving…";
+        try { const r = await post("/api/bot", "PUT", { inviteUser: idIn.value }); msg.textContent = r.inviteUser ? "Saved. Only that Discord account can use /invite." : "Saved. Nobody can use /invite until an ID is set."; }
+        catch (e) { msg.className = "bad"; msg.textContent = e.message; }
+      };
+      save.addEventListener("click", store);
+      idIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); store(); } });
+      const useMine = mine ? (() => { const b = el("button", "btn", "Use my linked Discord"); b.type = "button"; b.addEventListener("click", () => { idIn.value = mine; store(); }); return b; })() : null;
+      const reg = el("button", "btn primary", "Register commands with Discord"); reg.type = "button";
+      reg.addEventListener("click", async () => {
+        reg.disabled = true; msg.className = ""; msg.textContent = "registering…";
+        try { const r = await post("/api/bot/register", "POST"); msg.className = "good"; msg.textContent = `Registered ${r.registered} commands (${d.commands.map((c) => "/" + c).join(", ")}). They can take a minute to appear.`; }
+        catch (e) { msg.className = "bad"; msg.textContent = e.message; }
+        reg.disabled = false;
+      });
+      const install = el("a", "", "Add the bot to a server"); install.href = d.installUrl || "#"; install.target = "_blank"; install.rel = "noopener noreferrer";
+      botBox.replaceChildren(
+        el("p", "muted", "A bot that answers slash commands: /page, /users, /me, and /invite for one person only. It runs on this site, with no bot token and no extra server."),
+        status(d.appReady, "Discord app connected (client ID and secret)"),
+        status(d.publicKeySet, d.publicKeySet ? "Public key set" : "Public key missing: put the app's Public Key in wrangler.jsonc as DISCORD_PUBLIC_KEY and deploy"),
+        group("Interactions endpoint URL (paste into the Discord app)", pair(url, copy)),
+        group("Who can use /invite (a Discord user ID)", pair(idIn, save), useMine || el("small", "", "Discord → Settings → Advanced → Developer Mode, then right-click yourself → Copy User ID.")),
+        reg, install, msg,
+      );
+    };
+    drawBot();
     const regenAll = el("button", "btn", "Regenerate previews for everyone"); regenAll.type = "button";
     regenAll.addEventListener("click", async () => { regenAll.disabled = true; await regen(allNames.slice(), regenAll); regenAll.disabled = false; });
     const nameIn = field("text", "username", "off"); nameIn.maxLength = 20;
@@ -2339,6 +2378,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Invite a friend", el("p", "muted", "Make a link that lets one person create their own account."), pair(invNote, days), invMake, invMsg, invOut, invList),
       section("Create an account by hand", pair(nameIn, create), note, handout),
       section("Everyone", list),
+      section("Discord bot", botBox),
       section("Previews", el("p", "muted", "The link-preview picture (Discord and others) and the list backgrounds on /users are drawn by each owner's browser when they save. Use these to draw them here from each saved page, for anyone whose are missing or out of date. Every kind of preview the site keeps is included, now and in future."), regenAll, prevNote),
     );
     drawInvites();

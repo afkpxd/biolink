@@ -847,3 +847,6 @@ body.entered #activity { opacity: 1; }
 @media (max-width: 1040px) {
   #activity { position: relative; left: auto; top: auto; translate: none; width: min(460px, 100%); margin-top: 14px; }
 }
+#panel small.good, .pane small.good { color: #4ade80; }
+#panel small.bad, .pane small.bad { color: #f87171; }
+.sub code { padding: 8px 10px; font: 800 11px var(--mono); background: rgba(0, 0, 0, .5); border: 1px solid var(--line); overflow-wrap: anywhere; user-select: all; display: block; }

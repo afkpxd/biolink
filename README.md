@@ -55,4 +55,19 @@ The site needs a Discord application for the login. Once, as the owner:
    npm run deploy
    ```
 
-Until both are set, the Discord tab says login isn't set up. Only the read-only `identify` and `connections` permissions are asked for. The login tokens are kept on the server and never sent to a browser, and the profile is refreshed from Discord at most once an hour.
+### Slash-command bot
+
+The same Discord app can answer slash commands, hosted on this worker (Discord sends each command here as a signed web request, so no bot token or always-on server is needed):
+
+- `/page user` shows someone's page with its preview picture, `/users` lists everyone, `/me` shows the page linked to the Discord account that asks (only they see it).
+- `/invite [days] [note]` makes a one-use invite link, shown only to the person who ran it. Only the Discord user ID saved in the admin panel (shield → Discord bot) can use it.
+
+To switch it on:
+
+1. On the Discord app's General Information page, copy the **Public Key** into `wrangler.jsonc` as `DISCORD_PUBLIC_KEY` and deploy.
+2. Paste the **Interactions Endpoint URL** shown in the admin panel (`https://YOUR-DOMAIN/api/discord/interactions`) into the same Discord page and save. Discord tests it, which only passes once step 1 is deployed.
+3. In the admin panel, press **Register commands with Discord**, then use **Add the bot to a server**.
+
+It only answers commands. It can't read ordinary messages or react to people joining, which needs a bot that stays connected.
+
+Until the client ID and secret are set, the Discord tab says login isn't set up. Only the read-only `identify` and `connections` permissions are asked for. The login tokens are kept on the server and never sent to a browser, and the profile is refreshed from Discord at most once an hour.

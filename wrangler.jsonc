@@ -16,9 +16,11 @@
 
   // The admin account: this username, with the ADMIN_PASSWORD secret as its password.
   // The admin's page is the one shown at "/".
+  // DISCORD_PUBLIC_KEY is the Public Key from the same Discord page (General Information); it lets the
+  // slash-command bot check that requests really come from Discord. It is public, not a secret.
   // DISCORD_CLIENT_ID is the Client ID of your Discord application (see the README, Discord).
   // Its secret goes in with:  npx wrangler secret put DISCORD_CLIENT_SECRET
-  "vars": { "ADMIN_USER": "afkp", "DISCORD_CLIENT_ID": "1571170604735008788" }
+  "vars": { "ADMIN_USER": "afkp", "DISCORD_CLIENT_ID": "1571170604735008788", "DISCORD_PUBLIC_KEY": "" }
 
   // The admin password is a secret, not config:
   //   npx wrangler secret put ADMIN_PASSWORD

@@ -10,6 +10,7 @@
 //           discord:<name>   that user's linked Discord profile (id, name, avatar hash, public connections)
 //           dtoken:<name>    the Discord login tokens for it. Read-only scopes, never sent to any browser
 //           dstate:<token>   a Discord login in progress (10 minutes)
+//           botcfg           bot settings: { inviteUser } the Discord ID allowed to use /invite
 //           config:<name>    that user's page settings        (admin: plain "config")
 //           setups:<name>    that user's saved setups         (admin: plain "setups")
 //           views:<name>     that page's view count           (admin: plain "views")
@@ -143,10 +144,11 @@ function suggestions(list) {
   }
   return out.slice(0, 20);
 }
-async function discordToken(env, params) {
+async function discordToken(env, params, basic) {
   const r = await fetch(`${dApi(env)}/oauth2/token`, {
-    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, client_secret: env.DISCORD_CLIENT_SECRET, ...params }),
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", ...(basic ? { authorization: `Basic ${btoa(`${env.DISCORD_CLIENT_ID}:${env.DISCORD_CLIENT_SECRET}`)}` } : {}) },
+    body: new URLSearchParams(basic ? params : { client_id: env.DISCORD_CLIENT_ID, client_secret: env.DISCORD_CLIENT_SECRET, ...params }),
   });
   if (!r.ok) throw new Error(`Discord refused the login (${r.status})`);
   return r.json();
@@ -211,6 +213,108 @@ async function syncedConfig(env, user, cfg) {
   if (sync.username && rec.name) out.displayName = rec.name;
   if (sync.pfp) out.avatar = avatarUrl(user, rec);
   return out;
+}
+
+// A one-use invite link: valid for 1, 7 or 30 days, and gone the moment someone signs up with it.
+async function createInvite(env, note, daysIn) {
+  const days = [1, 7, 30].includes(Number(daysIn)) ? Number(daysIn) : 7;
+  const token = hex(crypto.getRandomValues(new Uint8Array(20)));
+  const inv = { created: Date.now(), exp: Date.now() + days * 86400_000, note: String(note || "").slice(0, 60), usedBy: null };
+  await env.KV.put(`invite:${token}`, JSON.stringify(inv), { expirationTtl: days * 86400 + 90 * 86400 });
+  return { token, ...inv };
+}
+
+// ── Discord bot: slash commands, answered over HTTP ─────────────────
+// Discord posts each command to /api/discord/interactions, signed with the app's key. No bot token and
+// no always-on connection: the worker checks the signature, looks things up, and replies.
+// Needs DISCORD_PUBLIC_KEY (a var: the app's "Public Key" on Discord's developer page).
+const COMMANDS = [
+  { name: "page", description: "Show someone's page", type: 1, integration_types: [0, 1], contexts: [0, 1, 2],
+    options: [{ type: 3, name: "user", description: "Their username on the site", required: true, autocomplete: true }] },
+  { name: "users", description: "List everyone who has a page", type: 1, integration_types: [0, 1], contexts: [0, 1, 2] },
+  { name: "me", description: "Show your own page (your Discord must be linked on the site)", type: 1, integration_types: [0, 1], contexts: [0, 1, 2] },
+  { name: "invite", description: "Make a one-use invite link (owner only)", type: 1, integration_types: [0, 1], contexts: [0, 1, 2],
+    options: [
+      { type: 4, name: "days", description: "How long it works (default 7)", required: false, choices: [{ name: "1 day", value: 1 }, { name: "7 days", value: 7 }, { name: "30 days", value: 30 }] },
+      { type: 3, name: "note", description: "Who it is for (only you see this)", required: false, max_length: 60 },
+    ] },
+];
+async function verifyDiscord(request, env, text) {
+  const sig = request.headers.get("x-signature-ed25519") || "", ts = request.headers.get("x-signature-timestamp") || "";
+  if (!/^[a-f0-9]{64}$/i.test(String(env.DISCORD_PUBLIC_KEY || "")) || !/^[a-f0-9]{128}$/i.test(sig) || !/^\d{9,12}$/.test(ts)) return false;
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false; // a captured request cannot be replayed later
+  const raw = unhex(env.DISCORD_PUBLIC_KEY), data = new TextEncoder().encode(ts + text);
+  for (const alg of [{ name: "Ed25519" }, { name: "NODE-ED25519", namedCurve: "NODE-ED25519" }]) {
+    try {
+      const key = await crypto.subtle.importKey("raw", raw, alg, false, ["verify"]);
+      return await crypto.subtle.verify(alg.name, key, unhex(sig), data);
+    } catch {}
+  }
+  return false;
+}
+async function listPeople(env) {
+  const admin = adminName(env);
+  const names = [admin, ...(await env.KV.list({ prefix: "user:" })).keys.map((k) => k.name.slice(5))];
+  return (await Promise.all(names.map(async (n) => {
+    const cfg = await syncedConfig(env, n, (await env.KV.get(keyFor(env, "config", n), "json")) || {});
+    const rec = n === admin ? { uid: 1 } : (await env.KV.get(`user:${n}`, "json")) || {};
+    return { uid: Number(rec.uid) || 0, username: n, name: typeof cfg.displayName === "string" && cfg.displayName.trim() ? cfg.displayName.trim().slice(0, 60) : n, cfg };
+  }))).filter((p) => p.uid).sort((a, b) => a.uid - b.uid);
+}
+const pageLink = (env, origin, user) => `${origin}/${user === adminName(env) ? "" : user}`;
+async function pageEmbed(env, origin, person) {
+  const { username: user, name, uid, cfg } = person;
+  const v = await env.KV.get(`previewv:${user}`);
+  const colour = Array.isArray(cfg.accent) && /^#[0-9a-f]{6}$/i.test(cfg.accent[0]) ? parseInt(cfg.accent[0].slice(1), 16) : 0xcbd5e1;
+  const embed = { title: name, url: pageLink(env, origin, user), description: `@${user}`, color: colour, footer: { text: `UID ${uid}` } };
+  if (v) embed.image = { url: `${origin}/api/preview?u=${user}&v=${v}` };
+  const av = typeof cfg.avatar === "string" ? cfg.avatar : "";
+  if (av.startsWith("/") && !av.startsWith("//")) embed.thumbnail = { url: origin + av };
+  else if (av.startsWith("https://")) embed.thumbnail = { url: av };
+  return embed;
+}
+const say = (data, hidden) => ({ type: 4, data: { allowed_mentions: { parse: [] }, ...(hidden ? { flags: 64 } : {}), ...data } });
+async function runCommand(env, origin, it) {
+  const who = String((it.member && it.member.user && it.member.user.id) || (it.user && it.user.id) || "");
+  const data = it.data || {}, opt = (n) => ((data.options || []).find((o) => o.name === n) || {}).value;
+  if (it.type === 4) { // autocomplete for /page
+    const typed = String(((data.options || []).find((o) => o.focused) || {}).value || "").toLowerCase().replace(/^@/, "");
+    const hits = (await listPeople(env)).filter((p) => p.username.includes(typed) || p.name.toLowerCase().includes(typed)).slice(0, 25);
+    return { type: 8, data: { choices: hits.map((p) => ({ name: `${p.name} (@${p.username})`.slice(0, 100), value: p.username })) } };
+  }
+  if (data.name === "page") {
+    const want = String(opt("user") || "").trim().toLowerCase().replace(/^@/, "");
+    const person = (await listPeople(env)).find((p) => p.username === want);
+    return person ? say({ embeds: [await pageEmbed(env, origin, person)] }) : say({ content: `There is no page for @${want.slice(0, 40)}.` }, true);
+  }
+  if (data.name === "users") {
+    const people = await listPeople(env);
+    let text = "", shown = 0;
+    for (const p of people) {
+      const line = `\`${p.uid}\` [${p.name.replace(/[\[\]]/g, "")}](${pageLink(env, origin, p.username)})${p.name.toLowerCase() === p.username ? "" : ` @${p.username}`}\n`;
+      if (text.length + line.length > 3800) break;
+      text += line; shown++;
+    }
+    if (shown < people.length) text += `…and ${people.length - shown} more`;
+    return say({ embeds: [{ title: `Users on ${new URL(origin).host}`, url: `${origin}/users`, description: text || "Nobody yet.", color: 0xcbd5e1, footer: { text: `${people.length} ${people.length === 1 ? "page" : "pages"}` } }] });
+  }
+  if (data.name === "me") {
+    // the site account whose linked Discord is this person
+    const { keys } = await env.KV.list({ prefix: "discord:" });
+    let user = "";
+    for (const k of keys) { const rec = await env.KV.get(k.name, "json"); if (rec && who && rec.id === who) { user = k.name.slice(8); break; } }
+    const person = user ? (await listPeople(env)).find((p) => p.username === user) : null;
+    return person ? say({ embeds: [await pageEmbed(env, origin, person)] }, true)
+      : say({ content: `Your Discord isn't linked to a page. Log in at ${origin}, open the gear, then the Discord tab, and press Link my Discord.` }, true);
+  }
+  if (data.name === "invite") {
+    const cfg = (await env.KV.get("botcfg", "json")) || {};
+    if (!who || !cfg.inviteUser || who !== String(cfg.inviteUser)) return say({ content: "Only the person set up as the owner can make invites." }, true);
+    const inv = await createInvite(env, opt("note"), opt("days"));
+    const left = Math.round((inv.exp - Date.now()) / 86400_000);
+    return say({ content: `Invite link (works once, valid ${left} day${left === 1 ? "" : "s"}${inv.note ? `, note: ${inv.note}` : ""}):\n${origin}/join/${inv.token}` }, true);
+  }
+  return say({ content: "I don't know that command." }, true);
 }
 
 // Makes an account: reserves the next UID and writes the user and their starting page.
@@ -330,6 +434,43 @@ async function api(request, env, ctx, url) {
     return res;
   }
 
+  // ── Discord bot ───────────────────────────────────────────
+  if (path === "discord/interactions" && method === "POST") {
+    const text = await request.text();
+    if (!(await verifyDiscord(request, env, text))) return json({ error: "Bad signature." }, 401);
+    let it; try { it = JSON.parse(text); } catch { return json({ error: "Bad request." }, 400); }
+    if (it.type === 1) return json({ type: 1 }); // Discord's "are you there?" check
+    try { return json(await runCommand(env, url.origin, it)); }
+    catch (e) { console.error(e); return json(say({ content: "Something went wrong on my side. Try again in a moment." }, true)); }
+  }
+  if (path === "bot" || path === "bot/register") {
+    if (!me || !me.admin) return json({ error: "Only the admin can manage the bot." }, 403);
+    const cfg = (await env.KV.get("botcfg", "json")) || {};
+    if (path === "bot" && read) {
+      return json({
+        interactionsUrl: `${url.origin}/api/discord/interactions`, publicKeySet: /^[a-f0-9]{64}$/i.test(String(env.DISCORD_PUBLIC_KEY || "")),
+        appReady: discordReady(env), inviteUser: cfg.inviteUser || "", commands: COMMANDS.map((c) => c.name),
+        installUrl: env.DISCORD_CLIENT_ID ? `https://discord.com/oauth2/authorize?client_id=${env.DISCORD_CLIENT_ID}&scope=applications.commands` : "",
+      });
+    }
+    if (path === "bot" && method === "PUT") {
+      const v = String(((await body(500)).value || {}).inviteUser || "").trim();
+      if (v && !/^\d{5,25}$/.test(v)) return json({ error: "A Discord user ID is only digits (17–19 of them)." }, 400);
+      await env.KV.put("botcfg", JSON.stringify({ ...cfg, inviteUser: v }));
+      return json({ ok: true, inviteUser: v });
+    }
+    if (path === "bot/register" && method === "POST") {
+      if (!discordReady(env)) return json({ error: "Discord login isn't set up yet (client ID and secret)." }, 503);
+      try {
+        const t = await discordToken(env, { grant_type: "client_credentials", scope: "applications.commands.update" }, true);
+        const r = await fetch(`${dApi(env)}/applications/${env.DISCORD_CLIENT_ID}/commands`, { method: "PUT", headers: { authorization: `Bearer ${t.access_token}`, "content-type": "application/json" }, body: JSON.stringify(COMMANDS) });
+        if (!r.ok) return json({ error: `Discord said ${r.status}: ${(await r.text()).slice(0, 200)}` }, 502);
+        return json({ ok: true, registered: (await r.json()).length });
+      } catch (e) { return json({ error: String((e && e.message) || e).slice(0, 200) }, 502); }
+    }
+    return json({ error: "Method not allowed." }, 405);
+  }
+
   // ── Discord ───────────────────────────────────────────────
   if (path === "discord/avatar" && read) {
     const rec = await env.KV.get(`discord:${page}`, "json");
@@ -446,11 +587,7 @@ async function api(request, env, ctx, url) {
     }
     if (method === "POST") {
       const b = (await body(2000)).value || {};
-      const days = [1, 7, 30].includes(Number(b.days)) ? Number(b.days) : 7;
-      const token = hex(crypto.getRandomValues(new Uint8Array(20)));
-      const inv = { created: Date.now(), exp: Date.now() + days * 86400_000, note: String(b.note || "").slice(0, 60), usedBy: null };
-      await env.KV.put(`invite:${token}`, JSON.stringify(inv), { expirationTtl: days * 86400 + 90 * 86400 });
-      return json({ token, ...inv, host: url.host });
+      return json({ ...(await createInvite(env, b.note, b.days)), host: url.host });
     }
     if (method === "DELETE") {
       const t = String(url.searchParams.get("token") || "");
