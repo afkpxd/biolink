@@ -1608,14 +1608,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     // (browsers only allow sound to start during a click).
     if (P.music.track === "soundcloud" && !EMBED) { initAudio(); loadTrack(); }
     const boot = $("boot");
-    const skipSplash = P.show.enter === false || location.hash === "#welcome" || EMBED;
+    const noSplash = location.hash === "#welcome" || EMBED; // the setup guide and examples never show an intro
+    const noButton = P.show.enter === false; // the intro still plays, then the page appears by itself
     const kind = introKind();
-    if (!reduced && kind !== "none" && !skipSplash) {
+    if (!reduced && kind !== "none" && !noSplash) {
       boot.classList.add(`intro-${kind}`);
       await INTROS[kind](boot);
       boot.classList.add("done");
+      if (noButton) await sleep(250);
     } else boot.hidden = true;
-    if (skipSplash) { enterNow(false); return; } // no splash: show the page straight away
+    if (noSplash || noButton) { enterNow(false); return; } // no button: show the page straight away
     $("enter").classList.add("ready");
   })();
 
@@ -2539,7 +2541,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     draw();
   }
 
-  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["intro", "Intro"], ["bg", "Background"], ["music", "Music"], ["discord", "Discord"], ["setups", "Setups"], ["account", "Account"]];
+  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["bg", "Background"], ["music", "Music"], ["discord", "Discord"], ["setups", "Setups"], ["account", "Account"]];
   let discordNote = ""; // what happened when the visitor came back from Discord
   let activeTab = "profile";
   let setups = [], setupsLoaded = false; // fetched once per login
@@ -2645,6 +2647,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const glitchPick = el("label", "pick"); glitchPick.append(glitch, el("span", "", "Glitch colour"));
     const glitchRow = el("div", "pickers"); glitchRow.append(glitchPick);
     const replay = el("button", "btn", "▶ Play it again"); replay.type = "button"; replay.addEventListener("click", replayEnter);
+    const playIntro = el("button", "btn", "▶ Play it"); playIntro.type = "button"; playIntro.addEventListener("click", previewIntro);
     const two = (...kids) => { const g = el("div", "toggles"); g.append(...kids); return g; };
     const styleTab = [
       fold("Colours", true, presets, group("Your own colours", pickers)),
@@ -2665,18 +2668,13 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         two(toggle("Sparkle trail behind the cursor", () => P.fx.trail !== false, (v) => (P.fx.trail = v)),
           toggle("Sparks when you click", () => P.fx.click !== false, (v) => (P.fx.click = v))),
         el("small", "", "Hidden removes the cursor entirely, which pairs well with the trail.")),
-      fold("Entrance", false, group("How the card appears after the click", opt("enter", replayEnter)), replay,
+      fold("Intro", false,
         toggle("“Click to enter” screen", () => P.show.enter !== false, (v) => (P.show.enter = v)),
-        el("small", "", "Off shows your page straight away. Music then starts on the visitor's first click, since browsers block sound until they act.")),
+        el("small", "", "Off drops the button: the intro (if you pick one) plays and your page appears by itself. Music then starts on the visitor's first click, since browsers block sound until they act."),
+        group("What plays first", opt("intro", previewIntro)), playIntro,
+        el("small", "", "Uses your name and accent colour. Choose None to skip it. Visitors who prefer reduced motion skip it.")),
+      fold("Entrance", false, group("How the card appears after the click", opt("enter", replayEnter)), replay),
       fold("Show or hide", false, el("p", "muted", "Switch off anything you don't want on the page."), grid),
-    ];
-
-    // intro
-    const playIntro = el("button", "btn", "▶ Play it"); playIntro.type = "button"; playIntro.addEventListener("click", previewIntro);
-    const introTab = [
-      el("p", "muted", "What plays on the “click to enter” screen before the button appears. It uses your name and your accent colour."),
-      section("Animation", opt("intro", previewIntro), playIntro,
-        el("small", "", "Only shows while the “click to enter” screen is on (Style → Entrance). Visitors who prefer reduced motion skip it.")),
     ];
 
     // background
@@ -3042,7 +3040,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Setup guide", el("p", "muted", "A short walk through name, picture, look and links."), (() => { const b = el("button", "btn", "Run the setup guide"); b.type = "button"; b.addEventListener("click", runWelcome); return b; })()),
     ];
 
-    const content = { profile, links: linkSec, style: styleTab, intro: introTab, bg: background, music, discord: discordTab, setups: setupTab, account };
+    const content = { profile, links: linkSec, style: styleTab, bg: background, music, discord: discordTab, setups: setupTab, account };
     if (!content[activeTab]) activeTab = "profile";
     const tabBar = el("div", "tabs"); tabBar.setAttribute("role", "tablist");
     const body = el("div", "panel-body");
