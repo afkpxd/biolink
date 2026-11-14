@@ -21,7 +21,7 @@
     decoration: "", // a Discord avatar decoration (only ever set by the sync switch)
     sync: { pfp: false, username: false, presence: false, decoration: false }, // what to copy from a linked Discord account; all off by default
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
-      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", intro: "terminal", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
+      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", intro: "terminal", act: "same", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
   };
@@ -130,6 +130,8 @@
     links: [["slide", "Slide fill"], ["outline", "Outline"], ["solid", "Solid"], ["ghost", "Minimal"]],
     socials: [["square", "Boxed"], ["bare", "Icon only"]],
     enter: [["blur", "Flash"], ["rise", "Rise"], ["drop", "Drop"], ["zoom", "Zoom"], ["flip", "Flip"], ["glitch", "Glitch"], ["spin", "Spin"], ["fade", "Fade"]],
+    // The Discord activity panel's own look ("same" follows the card).
+    act: [["same", "Like the card"], ["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["neon", "Neon"], ["soft", "Soft"], ["bare", "No card"]],
     // What plays on the "click to enter" screen before the button appears.
     intro: [["terminal", "Terminal"], ["decode", "Decode"], ["type", "Typewriter"], ["bar", "Loading bar"], ["hex", "Access granted"], ["glitch", "Glitch"], ["matrix", "Code rain"], ["scan", "Radar"], ["none", "None"]],
   };
@@ -179,6 +181,11 @@
     root.style.setProperty("--r-av", `${radius(st.rAv, 50, 50)}%`);
     for (const k of Object.keys(STYLE_OPTS)) document.body.dataset[k] = STYLE_OPTS[k].some((o) => o[0] === st[k]) ? st[k] : DEFAULTS.style[k];
     document.body.classList.toggle("no-corners", st.corners === false);
+    // the Discord activity panel's own corners, accent colour and stripe
+    if (st.rAct !== undefined && st.rAct !== null && st.rAct !== "" && Number.isFinite(Number(st.rAct))) root.style.setProperty("--r-act", `${radius(st.rAct, 2, 32)}px`);
+    else root.style.removeProperty("--r-act");
+    if (/^#[0-9a-f]{6}$/i.test(st.actColor)) root.style.setProperty("--act-c", st.actColor); else root.style.removeProperty("--act-c");
+    document.body.classList.toggle("no-act-stripe", st.actStripe === false);
     root.style.setProperty("--glitch", /^#[0-9a-f]{6}$/i.test(st.glitch) ? st.glitch : DEFAULTS.style.glitch);
     root.style.setProperty("--display", `"${useFont(st.nameFont) ? st.nameFont : "Space Grotesk"}", sans-serif`);
     root.style.setProperty("--mono", `"${useFont(st.bodyFont) ? st.bodyFont : "JetBrains Mono"}", ui-monospace, monospace`);
@@ -460,17 +467,20 @@
   const clockText = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60; return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`; };
   const VERB = { 0: "playing", 1: "streaming", 2: "listening to", 3: "watching", 5: "competing in" };
 
-  function drawActivity() {
-    const d = presenceData;
-    if (!d || !P.show.presence) return;
+  // sample: made-up details, to style the panel when there is nothing real to show
+  function drawActivity(sample) {
+    const d = sample || presenceData;
+    if (!d || (!sample && !P.show.presence)) return;
     const acts = Array.isArray(d.activities) ? d.activities : [];
     // status dot
-    const st = $("status");
-    const streaming = acts.some((a) => a.type === 1);
-    const kind = streaming ? "streaming" : d.discord_status || "offline";
-    const mobile = !!d.active_on_mobile && !d.active_on_desktop && !d.active_on_web;
-    st.hidden = false; st.className = `status ${kind}`; st.innerHTML = statusIcon(kind, mobile);
-    st.title = `${STATUS_LABEL[kind] || "Offline"}${mobile ? " on mobile" : ""}`;
+    if (!sample) {
+      const st = $("status");
+      const streaming = acts.some((a) => a.type === 1);
+      const kind = streaming ? "streaming" : d.discord_status || "offline";
+      const mobile = !!d.active_on_mobile && !d.active_on_desktop && !d.active_on_web;
+      st.hidden = false; st.className = `status ${kind}`; st.innerHTML = statusIcon(kind, mobile);
+      st.title = `${STATUS_LABEL[kind] || "Offline"}${mobile ? " on mobile" : ""}`;
+    }
     // the panel
     const box = $("activity"), cards = [];
     const line = (cls, text) => el("span", cls, text);
@@ -518,6 +528,18 @@
         const n = t.querySelectorAll(".act-nums span"); n[0].textContent = clockText(at); n[1].textContent = clockText(total);
       } else if (start) t.querySelector(".act-elapsed").textContent = `${clockText(now - start)} elapsed`;
     });
+  }
+  // Shows made-up activity for a few seconds, so the panel's style can be seen without being on Discord.
+  let sampleTimer = 0;
+  function previewActivity() {
+    const now = Date.now();
+    drawActivity({ activities: [{ type: 0, name: "Example Game", details: "In a match", state: "Rank 3 · 2 players", timestamps: { start: now - 754000 } }],
+      listening_to_spotify: true, spotify: { song: "Example Song", artist: "Someone", album: "Example Album", album_art_url: "", timestamps: { start: now - 62000, end: now + 148000 } } });
+    clearTimeout(sampleTimer);
+    sampleTimer = setTimeout(() => {
+      if (presenceData && P.show.presence) drawActivity();
+      else { const b = $("activity"); b.replaceChildren(); b.hidden = true; }
+    }, 20000);
   }
   async function pullPresence() {
     try {
@@ -1967,6 +1989,69 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     }
   }
 
+  // ── loading a setup: choose which parts of it to take ─────
+  // Each part is some top-level settings plus some keys inside style / show.
+  const SETUP_PARTS = [
+    ["profile", "Profile", "picture, name, tagline, bio, location", { top: ["avatar", "displayName", "tagline", "bio", "location", "timezone"] }],
+    ["links", "Links and socials", "your link buttons and social icons", { top: ["links", "socials"] }],
+    ["music", "Song and lyrics", "the track, its title and its lyrics", { top: ["music"] }],
+    ["colours", "Colours", "the colour theme", { top: ["accent"] }],
+    ["card", "Card style", "card, corners, picture shape, ring, name effect, buttons, border", { style: ["card", "corners", "avatar", "ring", "name", "links", "socials", "border", "glitch", "rCard", "rBtn", "rAv"] }],
+    ["fonts", "Fonts", "name font and text font", { style: ["nameFont", "bodyFont"] }],
+    ["bg", "Background", "the effect, its sliders and the picture behind it", { top: ["background", "bgs", "tune", "bgImage"] }],
+    ["fx", "Effects and cursor", "scanlines, grain, embers, tilt, glow, sparks and the cursor", { top: ["fx", "amt"], style: ["cursor"] }],
+    ["intro", "Intro and entrance", "intro animation, click to enter, how the card appears", { top: ["boot", "enterText"], style: ["intro", "enter"], show: ["enter"] }],
+    ["act", "Discord activity panel", "its own style, corners and colour", { style: ["act", "rAct", "actStripe", "actColor"] }],
+    ["show", "What's shown", "which cards and parts are switched on", { show: ["uid", "clock", "avatar", "handle", "bio", "badges", "socials", "links", "player", "views", "presence", "lyrics"] }],
+  ];
+  const partHas = (spec, data) => (spec.top || []).some((k) => data[k] !== undefined) || ["style", "show"].some((g) => (spec[g] || []).some((k) => data[g] && data[g][k] !== undefined));
+  // The current page with just the chosen parts of a setup laid over it.
+  function withSetupParts(data, ids) {
+    const next = ownP(); next.style = next.style || {}; next.show = next.show || {};
+    for (const [id, , , spec] of SETUP_PARTS) {
+      if (!ids.includes(id)) continue;
+      (spec.top || []).forEach((k) => { if (data[k] !== undefined) next[k] = clone(data[k]); });
+      ["style", "show"].forEach((g) => (spec[g] || []).forEach((k) => { if (data[g] && data[g][k] !== undefined) next[g][k] = clone(data[g][k]); }));
+    }
+    return next;
+  }
+  function loadSetupDialog(su, done) {
+    const data = su.data || {};
+    let saved = null; try { saved = JSON.parse(localStorage.getItem("biolink.setupParts") || "null"); } catch {}
+    const back = el("div", "pop"), card = el("div", "pop-card");
+    back.setAttribute("role", "dialog"); back.setAttribute("aria-modal", "true");
+    const boxes = SETUP_PARTS.map(([id, label, hint, spec]) => {
+      const has = partHas(spec, data), cb = el("input"); cb.type = "checkbox"; cb.dataset.id = id;
+      cb.checked = has && (!Array.isArray(saved) || saved.includes(id)); cb.disabled = !has;
+      const row = el("label", `pop-item${has ? "" : " off"}`), txt = el("span", "");
+      txt.append(el("b", "", label), el("small", "", has ? hint : "not saved in this setup"));
+      row.append(cb, txt);
+      return { id, cb, row };
+    });
+    const list = el("div", "pop-list"); list.append(...boxes.map((b) => b.row));
+    const load = el("button", "btn primary", "Load"), cancel = el("button", "btn", "Cancel"), all = el("button", "btn", "All"), none = el("button", "btn", "None");
+    [load, cancel, all, none].forEach((b) => (b.type = "button"));
+    const sync = () => { const n = boxes.filter((b) => b.cb.checked).length; load.disabled = n === 0; load.textContent = n ? `Load ${n} ${n === 1 ? "part" : "parts"}` : "Load"; };
+    boxes.forEach((b) => b.cb.addEventListener("change", sync));
+    all.addEventListener("click", () => { boxes.forEach((b) => { if (!b.cb.disabled) b.cb.checked = true; }); sync(); });
+    none.addEventListener("click", () => { boxes.forEach((b) => (b.cb.checked = false)); sync(); });
+    const close = () => { back.remove(); removeEventListener("keydown", esc, true); };
+    const esc = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+    cancel.addEventListener("click", close);
+    back.addEventListener("pointerdown", (e) => { if (e.target === back) close(); });
+    addEventListener("keydown", esc, true);
+    load.addEventListener("click", () => {
+      const ids = boxes.filter((b) => b.cb.checked).map((b) => b.id);
+      try { localStorage.setItem("biolink.setupParts", JSON.stringify(ids)); } catch {}
+      P = fromSaved(withSetupParts(data, ids)); buildSettings(); changed();
+      close(); done(ids.length === SETUP_PARTS.filter(([, , , s]) => partHas(s, data)).length ? "everything" : `${ids.length} ${ids.length === 1 ? "part" : "parts"}`);
+    });
+    const tools = el("div", "pop-tools"); tools.append(all, none);
+    const acts = el("div", "pop-acts"); acts.append(cancel, load);
+    card.append(el("h3", "", `Load “${su.name}”`), el("p", "muted", "Pick what to take from this setup. Everything you leave unticked stays as it is now."), tools, list, acts);
+    back.append(card); document.body.append(back); sync(); load.focus();
+  }
+
   // ── settings panel ────────────────────────────────────────
   let dirty = false, statusEl;
   // The login lives in a cookie the browser sends by itself, so requests need no password.
@@ -2167,6 +2252,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       return d;
     },
     enter: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-card pv-card-glass pv-enter pv-enter-${v}`)); return d; },
+    act: (v) => PREVIEW.card(v === "same" ? ((P.style || {}).card || "glass") : v),
     intro: (v) => {
       const d = el("div", "pv-stage");
       d.append(el("div", `pv-intro pv-intro-${v}`, { terminal: "> ok", decode: "a#f?", type: "@af_", bar: "", hex: "4F A2", glitch: "AFKP", matrix: "ｱ01ｦ", scan: "", none: "off" }[v]));
@@ -2646,6 +2732,13 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     glitch.addEventListener("input", () => { sty().glitch = glitch.value; changed(); });
     const glitchPick = el("label", "pick"); glitchPick.append(glitch, el("span", "", "Glitch colour"));
     const glitchRow = el("div", "pickers"); glitchRow.append(glitchPick);
+    const actColor = el("input"); actColor.type = "color"; actColor.value = /^#[0-9a-f]{6}$/i.test(sty().actColor) ? sty().actColor : accent[0];
+    actColor.addEventListener("input", () => { sty().actColor = actColor.value; changed(); });
+    const actPick = el("label", "pick"); actPick.append(actColor, el("span", "", "Panel colour"));
+    const actReset = el("button", "btn", "Use the card's colour"); actReset.type = "button";
+    actReset.addEventListener("click", () => { delete sty().actColor; actColor.value = accent[0]; changed(); });
+    const actRow = el("div", "pickers"); actRow.append(actPick, actReset);
+    const actPreview = el("button", "btn", "▶ Show an example"); actPreview.type = "button"; actPreview.addEventListener("click", previewActivity);
     const replay = el("button", "btn", "▶ Play it again"); replay.type = "button"; replay.addEventListener("click", replayEnter);
     const playIntro = el("button", "btn", "▶ Play it"); playIntro.type = "button"; playIntro.addEventListener("click", previewIntro);
     const two = (...kids) => { const g = el("div", "toggles"); g.append(...kids); return g; };
@@ -2664,6 +2757,12 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       fold("Name", false, group("Effect", opt("name")), group("Second colour of the glitch", glitchRow, el("small", "", "The colour that splits off the name on the beat and when you hover it.")), group("Font", fontTiles("nameFont", NAME_FONTS))),
       fold("Text font", false, el("p", "muted", "Used for everything except your name."), fontTiles("bodyFont", BODY_FONTS)),
       fold("Buttons", false, group("Link buttons", opt("links")), group("Social icons", opt("socials"))),
+      fold("Discord activity", false, el("p", "muted", "The panel beside your card that shows what you're playing or listening to. It has its own look, separate from the card."),
+        group("Style", opt("act")),
+        group("Corners", slider("Roundness", () => radius(sty().rAct, radius(sty().rBtn, DEFAULTS.style.rBtn, 32), 32), (v) => (sty().rAct = v), 0, 32, 1, "px")),
+        toggle("Accent stripe on the left", () => sty().actStripe !== false, (v) => (sty().actStripe = v)),
+        group("Accent colour", actRow), actPreview,
+        el("small", "", "Only appears while you're doing something on Discord (see the Discord tab). The example is made up and lasts a few seconds.")),
       fold("Cursor", false, group("Cursor style", opt("cursor")),
         two(toggle("Sparkle trail behind the cursor", () => P.fx.trail !== false, (v) => (P.fx.trail = v)),
           toggle("Sparks when you click", () => P.fx.click !== false, (v) => (P.fx.click = v))),
@@ -3000,7 +3099,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         info.append(el("b", "", su.name), el("span", "", `${(SCENES[d.background] || SCENES.veins).label} · @${d.username || ""}`));
         const mk = (label, cls, fn) => { const b = el("button", `btn ${cls}`, label); b.type = "button"; b.addEventListener("click", fn); return b; };
         acts.append(
-          mk("Load", "primary", () => { P = fromSaved(su.data); buildSettings(); changed(); setupNote.textContent = `Loaded “${su.name}”. Press Save to make it live.`; }),
+          mk("Load", "primary", () => loadSetupDialog(su, (n) => { if (statusEl) { statusEl.textContent = `loaded ${n} from “${su.name}” · Save to publish`; statusEl.className = "status-line warn"; } })),
           mk("Update", "", () => { su.data = snapshot(); putSetups(`Updated “${su.name}” with the current page.`); }),
           mk("✕", "icon", () => { if (confirm(`Delete the setup “${su.name}”?`)) { setups.splice(i, 1); putSetups("Deleted."); } }),
         );
@@ -3024,7 +3123,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       setups = Array.isArray(d.setups) ? d.setups : []; setupsLoaded = true; setupNote.textContent = ""; drawSetups();
     }).catch(() => (setupNote.textContent = "Could not load setups."));
     const setupTab = [
-      el("p", "muted", "A setup remembers everything on the page: picture, name, links, colours, background and its sliders, song and lyrics. Load one, then press Save to put it live."),
+      el("p", "muted", "A setup remembers everything on the page: picture, name, links, colours, background and its sliders, song and lyrics. When you load one you choose which parts to take. Then press Save to put it live."),
       section("Save", pair(setupName, addSetup), setupNote),
       section("Your setups", setupList),
     ];
@@ -3102,6 +3201,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
 
   const dock = $("dock");
   $("gear").addEventListener("click", () => { if (!panel.hidden) { panel.hidden = true; return; } openPanel(); });
+  // A reminder next to the gear while the panel is closed and there are changes that aren't saved.
+  const unsavedTag = $("unsaved");
+  unsavedTag.addEventListener("click", () => $("gear").click());
+  setInterval(() => { unsavedTag.hidden = !(dirty && panel.hidden); }, 250);
   $("admin").addEventListener("click", () => { if (me.admin) buildAdmin(); });
   // The gear stays out of sight until the pointer is within 200px of it.
   addEventListener("pointermove", (e) => {
