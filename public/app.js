@@ -1397,11 +1397,15 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   // Decoded at 48 kHz because the standard's filter coefficients are given for that rate.
   async function measureLoudness(bytes) {
     const buf = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes);
-    const hop = 4800, hops = Math.floor(buf.length / hop);
+    return loudnessOf([...Array(Math.min(2, buf.numberOfChannels)).keys()].map((c) => buf.getChannelData(c)));
+  }
+  // The same measurement on raw samples (one or two channels of 48 kHz audio).
+  function loudnessOf(chs) {
+    const hop = 4800, hops = Math.floor((chs[0] ? chs[0].length : 0) / hop);
     const energy = new Float64Array(Math.max(hops, 1));
     let peak = 0;
-    for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) {
-      const x = buf.getChannelData(c);
+    for (let c = 0; c < chs.length; c++) {
+      const x = chs[c];
       let a1 = 0, a2 = 0, b1 = 0, b2 = 0; // filter state: shelf, then high-pass
       for (let h = 0, i = 0; h < hops; h++) {
         let sum = 0;
@@ -1419,7 +1423,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         energy[h] += sum / hop;
       }
     }
-    if (buf.numberOfChannels === 1) for (let h = 0; h < hops; h++) energy[h] *= 2; // mono plays from both speakers
+    if (chs.length === 1) for (let h = 0; h < hops; h++) energy[h] *= 2; // mono plays from both speakers
     const blocks = [];
     for (let h = 0; h + 4 <= hops; h++) blocks.push((energy[h] + energy[h + 1] + energy[h + 2] + energy[h + 3]) / 4);
     const lufs = (e) => -0.691 + 10 * Math.log10(e);
@@ -1429,6 +1433,37 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const gate = lufs(mean(loud)) - 10;
     const kept = loud.filter((e) => lufs(e) > gate);
     return { lufs: lufs(mean(kept.length ? kept : loud)), peakDb: 20 * Math.log10(peak || 1e-6) };
+  }
+  // SoundCloud's player lives in another site's frame, so its sound can't be reached from the page. The one honest way to
+  // measure it is to let the visitor share this tab's audio with the page for a moment: it is measured, never stored or sent.
+  // begin() starts the song once sharing is on; tick(n) reports each second. Throws "unsupported", "declined" or "noaudio".
+  async function captureTabLoudness({ seconds, begin, tick }) {
+    const md = navigator.mediaDevices;
+    if (!md || !md.getDisplayMedia) throw new Error("unsupported");
+    let stream;
+    try {
+      stream = await md.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, preferCurrentTab: true, selfBrowserSurface: "include", systemAudio: "exclude" });
+    } catch { throw new Error("declined"); }
+    const track = stream.getAudioTracks()[0];
+    if (!track) { stream.getTracks().forEach((t) => t.stop()); throw new Error("noaudio"); }
+    const ac = new AudioContext({ sampleRate: 48000 }); // the measurement's filters are defined for 48 kHz
+    try {
+      const L = [], R = [], sp = ac.createScriptProcessor(4096, 2, 2), mute = ac.createGain();
+      mute.gain.value = 0;
+      sp.onaudioprocess = (e) => {
+        const a = e.inputBuffer.getChannelData(0), b = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : a;
+        L.push(new Float32Array(a)); R.push(new Float32Array(b));
+      };
+      ac.createMediaStreamSource(new MediaStream([track])).connect(sp); sp.connect(mute); mute.connect(ac.destination);
+      await ac.resume();
+      if (begin) await begin();
+      for (let n = 1; n <= seconds; n++) { await sleep(1000); if (tick) tick(n); }
+      const join = (parts) => { const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out; };
+      return loudnessOf([join(L), join(R)]);
+    } finally {
+      stream.getTracks().forEach((t) => t.stop());
+      ac.close().catch(() => {});
+    }
   }
   // The gain that brings a measured song to the target, held back if it would clip.
   const gainFor = (m) => Math.round(Math.min(TARGET_LUFS - m.lufs, -1 - m.peakDb) * 10) / 10;
@@ -3330,7 +3365,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const trim = el("div");
     const drawTrim = () => trim.replaceChildren(sliders("music", [["gainDb", "Volume trim", -24, 12, 0.1, " dB"]]));
     const describe = () => (loudNote.textContent = P.music.track === "soundcloud"
-      ? "SoundCloud's audio can't be measured from here, so set the level by ear. It can only be turned down."
+      ? (P.music.lufs == null
+        ? "Not measured yet. Measure it below (your browser will ask to share this tab's sound for a moment), or set the level by ear. SoundCloud can only be turned down."
+        : `Measured about ${(+P.music.lufs).toFixed(1)} LUFS, playing at ${(+P.music.lufs + Math.min(0, trimDb())).toFixed(1)} LUFS.`)
       : P.music.lufs == null ? "Not measured yet."
       : `Measured ${(+P.music.lufs).toFixed(1)} LUFS, playing at ${(+P.music.lufs + trimDb()).toFixed(1)} LUFS.`);
     // Measures the song and sets the trim so it plays at the target loudness.
@@ -3352,13 +3389,42 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     });
     drawTrim();
     trim.addEventListener("input", describe);
-    const loudSec = section("Loudness", loudNote, trim, norm);
+    // SoundCloud: measure it by listening to this tab for a while, then turn it down to −14 LUFS if it is louder
+    const measureSC = el("button", "btn", "Measure SoundCloud loudness"); measureSC.type = "button";
+    const SC_WINDOW = 45; // seconds listened to, from a fifth of the way into the song when its length is known
+    measureSC.addEventListener("click", async () => {
+      const st = sc;
+      if (!st || !st.w) { loudNote.textContent = "Load a SoundCloud track first: paste a link above and wait for it to say Loaded."; return; }
+      measureSC.disabled = true; loudNote.classList.remove("bad");
+      loudNote.textContent = "Your browser will ask to share this tab: choose “This tab” and tick “Share tab audio”. The sound is only measured here; nothing is recorded or uploaded.";
+      try {
+        const m = await captureTabLoudness({
+          seconds: SC_WINDOW,
+          begin: async () => { st.w.setVolume(100); st.w.seekTo((st.dur > 120 ? st.dur * 0.2 : 0) * 1000); st.w.play(); },
+          tick: (n) => (loudNote.textContent = `Measuring… ${n} of ${SC_WINDOW} seconds. Leave the song playing.`),
+        });
+        const need = TARGET_LUFS - m.lufs;
+        P.music.lufs = Math.round(m.lufs * 10) / 10;
+        P.music.gainDb = Math.round(Math.min(0, need) * 10) / 10; // SoundCloud's volume can only go down
+        drawTrim(); changed(); describe();
+        if (need > 0.2) loudNote.textContent += " That is quieter than −14 and SoundCloud can't be turned up, so it plays at full volume.";
+      } catch (e) {
+        loudNote.classList.add("bad");
+        loudNote.textContent = e.message === "unsupported" ? "This browser can't share tab audio. Use Chrome or Edge on a computer, or set the level by ear."
+          : e.message === "declined" ? "Sharing was cancelled, so nothing was measured."
+          : e.message === "noaudio" ? "No sound was shared. Try again, choose “This tab” and tick “Share tab audio”."
+          : e.message === "silent" ? "Nothing was heard. Check that the song was playing and “Share tab audio” was ticked, then try again."
+          : "Could not measure it. Try again.";
+      } finally { measureSC.disabled = false; applyGain(); }
+    });
+    const loudSec = section("Loudness", loudNote, trim, norm, measureSC);
     custom.append(group("Your song", song));
 
     // soundcloud link
     loadSC().catch(() => {}); // fetch SoundCloud's player script now, so picking a track doesn't wait for it
     const scNote = el("small", "", "Paste the full link to a public SoundCloud track. The whole song plays.");
     const scIn = text(() => P.music.soundcloud, (v) => {
+      if (v.trim() !== P.music.soundcloud) { P.music.lufs = null; P.music.gainDb = 0; drawTrim(); describe(); } // a new song needs measuring again
       P.music.soundcloud = v.trim();
       scNote.textContent = !v.trim() ? "" : scUrl(v) ? "loading track…" : "That doesn't look like a SoundCloud track link.";
     }, "https://soundcloud.com/artist/track");
@@ -3439,6 +3505,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       custom.hidden = P.music.track !== "custom";
       scRow.hidden = P.music.track !== "soundcloud";
       lyricsSec.hidden = loudSec.hidden = custom.hidden && scRow.hidden;
+      norm.hidden = P.music.track === "soundcloud"; measureSC.hidden = P.music.track !== "soundcloud";
+      describe();
       norm.hidden = custom.hidden;
       describe();
     };
