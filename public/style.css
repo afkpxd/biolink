@@ -813,3 +813,6 @@ body.playing #mini-btn .on { display: block; }
 
 /* inside an example frame the page is look-only */
 .embed #dock, .embed #me, .embed #mini, .embed #gear, .embed #admin { display: none !important; }
+/* while the admin draws someone else's previews, the page behind the panel is hidden */
+.rendering #stage, .rendering #lyrics, .rendering #bgimg, .rendering .grain, .rendering .scan { visibility: hidden; }
+.rendering #bg { opacity: 0; }

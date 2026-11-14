@@ -152,14 +152,18 @@
   }
   // Saves from before the corner sliders encoded roundness in the style names (soft, rounded,
   // pill, round…). Turn those into slider values so nothing changes shape when they load.
-  function fromSaved(cfg) {
+  // The blank starting profile every non-admin page begins from (the admin's comes from config.js).
+  const blankFor = (name) => ({ ...window.PROFILE, username: name, displayName: name, avatar: "", uid: "", tagline: "", bio: [], location: "",
+    socials: [], links: [], discordId: "", music: { track: "phonk" } });
+  const baseFor = (name) => merge(DEFAULTS, name === OWNER ? window.PROFILE : blankFor(name));
+  function fromSaved(cfg, base = BASE) {
     const st = cfg && cfg.style;
     if (st && typeof st === "object" && st.rCard === undefined && st.rBtn === undefined && st.rAv === undefined) {
       st.rCard = st.card === "soft" ? 24 : 4;
       st.rBtn = st.links === "pill" || st.socials === "round" ? 28 : 2;
       st.rAv = st.avatar === "rounded" ? 26 : st.avatar === "square" ? 8 : 50;
     }
-    return merge(BASE, cfg);
+    return merge(base, cfg);
   }
   const radius = (v, d, max) => { v = Number(v); return Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : d; };
   function applyStyle() {
@@ -1543,7 +1547,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     me = d; drawMe();
     if (location.hash === "#welcome" && mayEdit()) { await remote; runWelcome(); }
     await remote; await sleep(2500); // let the saved settings and the background settle first
-    if (mayEdit() && ((await fetch(`/api/preview${Q}`, { method: "HEAD" })).status === 404 || (await fetch(`/api/bgthumb${Q}`, { method: "HEAD" })).status === 404)) savePreview();
+    if (mayEdit() && (await previewMissing())) savePreview();
   }).catch(() => {});
   async function logout() {
     try { await api("/api/logout", "POST"); } catch {}
@@ -1643,13 +1647,38 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     bg.snap(x, W, H);
     return new Promise((resolve) => c.toBlob(resolve, "image/jpeg", 0.78));
   }
+  // Every picture the site keeps about a page, drawn from the page's own look. To add another kind
+  // (one more image for some new feature), add it here: it is then saved with the page, created for
+  // pages that lack it, and included when the admin regenerates previews.
+  const PREVIEW_KINDS = [
+    { label: "link preview", path: "/api/preview", make: () => makePreview() },
+    { label: "list background", path: "/api/bgthumb", make: () => makeBgThumb() },
+  ];
+  async function putPreview(kind, user) {
+    const blob = await kind.make();
+    if (!blob) throw new Error(`could not draw the ${kind.label}`);
+    const r = await fetch(`${kind.path}${user ? `?u=${encodeURIComponent(user)}` : Q}`, { method: "PUT", headers: { "content-type": blob.type || "image/jpeg" }, body: blob });
+    if (!r.ok) throw new Error(`${kind.label}: ${(await r.json().catch(() => ({}))).error || r.status}`);
+  }
   async function savePreview() {
+    try { for (const k of PREVIEW_KINDS) await putPreview(k); }
+    catch (e) { console.warn("preview not saved", e); }
+  }
+  const previewMissing = async () => { for (const k of PREVIEW_KINDS) if ((await fetch(`${k.path}${Q}`, { method: "HEAD" })).status === 404) return true; return false; };
+  // Admin: draw one person's pictures here, from their saved page, as if they were looking at it.
+  async function renderPreviewsFor(name) {
+    const d = await (await fetch(`/api/config?u=${encodeURIComponent(name)}`)).json().catch(() => ({}));
+    if (!d || !d.config) throw new Error("that page has no saved settings");
+    const mine = P;
+    document.documentElement.classList.add("rendering"); // hides the page while it borrows its own background canvas
     try {
-      const blob = await makePreview();
-      if (blob) await fetch(`/api/preview${Q}`, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: blob });
-      const strip = await makeBgThumb();
-      if (strip) await fetch(`/api/bgthumb${Q}`, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: strip });
-    } catch (e) { console.warn("preview not saved", e); }
+      P = fromSaved(d.config, baseFor(name));
+      P.username = name; if (typeof d.config.uid === "string") P.uid = d.config.uid;
+      applyTheme(); bg.set(P.background);
+      for (const k of PREVIEW_KINDS) await putPreview(k, name);
+    } finally {
+      P = mine; document.documentElement.classList.remove("rendering"); applyAll();
+    }
   }
 
   // ── settings panel ────────────────────────────────────────
@@ -2082,7 +2111,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const draw = async () => {
       let d;
       try { d = await post("/api/users", "GET"); } catch (e) { note.textContent = e.message; return; }
-      const mk = (label, cls, fn) => { const b = el("button", `btn ${cls}`, label); b.type = "button"; b.addEventListener("click", fn); return b; };
+      const mk = (label, cls, fn) => { const b = el("button", `btn ${cls}`, label); b.type = "button"; b.addEventListener("click", () => fn(b)); return b; };
       const rowFor = (name, sub, acts) => {
         const rowEl = el("div", "setup"), info = el("div", "setup-info"), box = el("div", "setup-acts"), open = el("a", "", `@${name}`);
         open.href = name === d.admin ? "/" : `/${name}`;
@@ -2090,7 +2119,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         info.append(b, el("span", "", sub)); box.append(...acts); rowEl.append(info, box);
         return rowEl;
       };
-      list.replaceChildren(rowFor(d.admin, "admin · you", []), ...d.users.map((u) => rowFor(u.name, u.pending ? "waiting for first login" : "active", [
+      allNames = [d.admin, ...d.users.map((u) => u.name)];
+      const regenBtn = (name) => mk("Previews", "", async (b) => { b.disabled = true; await regen([name], b); b.disabled = false; });
+      list.replaceChildren(rowFor(d.admin, "admin · you", [regenBtn(d.admin)]), ...d.users.map((u) => rowFor(u.name, u.pending ? "waiting for first login" : "active", [
+        regenBtn(u.name),
         mk("Reset password", "", async () => {
           if (!confirm(`Give @${u.name} a new one-time password? Their current one stops working and they are logged out.`)) return;
           try { show(await post("/api/users/reset", "POST", { name: u.name }), "New password for"); note.textContent = ""; draw(); } catch (e) { note.textContent = e.message; }
@@ -2101,6 +2133,21 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         }),
       ])));
     };
+    // Draws link-preview and list pictures for the given people, one at a time, from their saved pages.
+    let allNames = [];
+    const prevNote = el("small", "", "");
+    const regen = async (names, btn) => {
+      const failed = [];
+      for (let i = 0; i < names.length; i++) {
+        prevNote.className = ""; prevNote.textContent = `Drawing @${names[i]} (${i + 1} of ${names.length})…`;
+        try { await renderPreviewsFor(names[i]); } catch (e) { failed.push(`@${names[i]}: ${e.message}`); }
+      }
+      prevNote.className = failed.length ? "bad" : "";
+      prevNote.textContent = failed.length ? `Done, with problems — ${failed.join("; ")}` : `Done: ${names.length === 1 ? "pictures for @" + names[0] : names.length + " pages"} updated (${PREVIEW_KINDS.map((k) => k.label).join(", ")}).`;
+      if (btn) btn.textContent = btn.dataset.label || btn.textContent;
+    };
+    const regenAll = el("button", "btn", "Regenerate previews for everyone"); regenAll.type = "button";
+    regenAll.addEventListener("click", async () => { regenAll.disabled = true; await regen(allNames.slice(), regenAll); regenAll.disabled = false; });
     const nameIn = field("text", "username", "off"); nameIn.maxLength = 20;
     const create = el("button", "btn primary", "Create user"); create.type = "button";
     const add = async () => {
@@ -2155,6 +2202,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Invite a friend", el("p", "muted", "Make a link that lets one person create their own account."), pair(invNote, days), invMake, invMsg, invOut, invList),
       section("Create an account by hand", pair(nameIn, create), note, handout),
       section("Everyone", list),
+      section("Previews", el("p", "muted", "The link-preview picture (Discord and others) and the list backgrounds on /users are drawn by each owner's browser when they save. Use these to draw them here from each saved page, for anyone whose are missing or out of date. Every kind of preview the site keeps is included, now and in future."), regenAll, prevNote),
     );
     drawInvites();
     body.append(pane);
