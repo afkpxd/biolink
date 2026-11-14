@@ -1881,6 +1881,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const a1 = accent[0], onLight = lumHex(a1) > 0.179;
     root.style.setProperty("--c1t", readable(a1, Yc, 2.6));
     root.style.setProperty("--c1p", readable(a1, 0.004, 3));
+    root.style.setProperty("--c1l", readable(a1, 0.94, 3)); // the same, for a light settings panel
     root.style.setProperty("--on-c1", onLight ? "#000" : "#fff");
     root.style.setProperty("--icon-hover", onLight ? "invert(1)" : "none");
     // the name: its look is fine unless it would disappear into what is behind it
@@ -1930,6 +1931,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   (async () => {
     await Promise.race([remote, sleep(1500)]);
     loadPresence();
+    if (pendingLook && !EMBED && !JOIN) setTimeout(() => { if (panel.hidden) $("gear").click(); }, 900); // a shared-look link: open the editor so it can be loaded
     // Get the SoundCloud player ready now, so the click to enter can start it straight away
     // (browsers only allow sound to start during a click).
     if (P.music.track === "soundcloud" && !EMBED) { initAudio(); loadTrack(); }
@@ -2315,6 +2317,85 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       fx: { scan: false, grain: false, embers: true, tilt: true, trail: true, click: true }, amt: { scan: 0, grain: 0, embers: 1, tilt: 1, glow: 1 } }],
   ];
 
+  // ── sharing a look: a short code (or a link) for the chosen parts of this page ──
+  const b64url = (u8) => { let t = ""; for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(t).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+  const unb64url = (t) => { t = t.replace(/-/g, "+").replace(/_/g, "/"); while (t.length % 4) t += "="; const r = atob(t), o = new Uint8Array(r.length); for (let i = 0; i < r.length; i++) o[i] = r.charCodeAt(i); return o; };
+  async function packLook(obj) {
+    const raw = new TextEncoder().encode(JSON.stringify(obj));
+    if (typeof CompressionStream === "undefined") return "bl0." + b64url(raw);
+    return "bl1." + b64url(new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer()));
+  }
+  async function unpackLook(text) {
+    const m = /(bl[01])\.([A-Za-z0-9_-]+)/.exec(String(text || ""));
+    if (!m) throw new Error("That doesn't look like a shared look.");
+    const bytes = unb64url(m[2]);
+    if (bytes.length > 400000) throw new Error("That code is too large.");
+    let raw = bytes;
+    if (m[1] === "bl1") {
+      if (typeof DecompressionStream === "undefined") throw new Error("This browser can't open that code.");
+      const rd = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")).getReader(), parts = []; let n = 0;
+      for (;;) { const { done, value } = await rd.read(); if (done) break; n += value.length; if (n > 2000000) throw new Error("That code is too large."); parts.push(value); }
+      raw = new Uint8Array(n); let at = 0; for (const p of parts) { raw.set(p, at); at += p.length; }
+    }
+    let obj; try { obj = JSON.parse(new TextDecoder().decode(raw)); } catch { throw new Error("That code is damaged."); }
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("That code is damaged.");
+    return obj;
+  }
+  // The chosen parts of the current page as a plain object. Things that only exist on this site (uploads) are left out.
+  function lookData(ids) {
+    const d = ownP(), out = {};
+    for (const [id, , , spec] of SETUP_PARTS) {
+      if (!ids.includes(id)) continue;
+      (spec.top || []).forEach((k) => { if (d[k] !== undefined) out[k] = clone(d[k]); });
+      ["style", "show"].forEach((g) => (spec[g] || []).forEach((k) => { if (d[g] && d[g][k] !== undefined) (out[g] = out[g] || {})[k] = clone(d[g][k]); }));
+    }
+    if (out.bgImage && String(out.bgImage.src || "").startsWith("/api/")) out.bgImage = { ...out.bgImage, on: false, src: "" };
+    if (out.music && out.music.track === "custom") out.music = { ...out.music, track: "off", src: "" };
+    if (typeof out.avatar === "string" && out.avatar.startsWith("/api/")) delete out.avatar;
+    return out;
+  }
+  function exportLookDialog() {
+    const back = el("div", "pop"), card = el("div", "pop-card");
+    back.setAttribute("role", "dialog"); back.setAttribute("aria-modal", "true");
+    const OFF = ["profile", "links", "music"]; // personal, so not ticked unless asked for
+    const boxes = SETUP_PARTS.map(([id, label, hint]) => {
+      const cb = el("input"); cb.type = "checkbox"; cb.dataset.id = id; cb.checked = !OFF.includes(id);
+      const row = el("label", "pop-item"), txt = el("span", ""); txt.append(el("b", "", label), el("small", "", hint)); row.append(cb, txt);
+      return { id, cb, row };
+    });
+    const list = el("div", "pop-list"); list.append(...boxes.map((b) => b.row));
+    const out = el("textarea"), note = el("small", "", ""), make = el("button", "btn primary", "Make the code"), close = el("button", "btn", "Close");
+    const copyCode = el("button", "btn", "Copy code"), copyLink = el("button", "btn", "Copy link");
+    out.readOnly = true; out.rows = 4; out.hidden = true; out.className = "share-out"; out.setAttribute("aria-label", "Shared look code");
+    [make, close, copyCode, copyLink].forEach((b) => (b.type = "button")); copyCode.hidden = copyLink.hidden = true;
+    const esc = (e) => { if (e.key === "Escape") { e.stopPropagation(); shut(); } };
+    const shut = () => { back.remove(); removeEventListener("keydown", esc, true); };
+    addEventListener("keydown", esc, true); close.addEventListener("click", shut);
+    back.addEventListener("pointerdown", (e) => { if (e.target === back) shut(); });
+    const copy = async (text, what) => { try { await navigator.clipboard.writeText(text); note.textContent = `${what} copied.`; } catch { out.focus(); out.select(); note.textContent = "Press Ctrl+C to copy."; } };
+    let code = "";
+    make.addEventListener("click", async () => {
+      const ids = boxes.filter((b) => b.cb.checked).map((b) => b.id);
+      if (!ids.length) { note.textContent = "Tick at least one part."; return; }
+      code = await packLook(lookData(ids));
+      out.value = code; out.hidden = copyCode.hidden = copyLink.hidden = false;
+      note.textContent = code.length > 3000 ? `${code.length.toLocaleString()} characters: long for a chat message. Untick the profile picture or the background picture to shorten it.` : `${code.length.toLocaleString()} characters. Anyone with this can load your look from Settings → Setups → Import.`;
+    });
+    copyCode.addEventListener("click", () => copy(code, "Code"));
+    copyLink.addEventListener("click", () => copy(`${location.origin}/#theme=${code}`, "Link"));
+    const acts = el("div", "pop-acts"); acts.append(close, make);
+    const tools = el("div", "pop-tools"); tools.append(copyCode, copyLink);
+    card.append(el("h3", "", "Share your look"), el("p", "muted", "Pick what to include. The code carries only these settings, never your password or uploads."), list, out, tools, note, acts);
+    back.append(card); document.body.append(back);
+  }
+  // Opens the pick-what-to-take dialog for a code someone shared.
+  async function importLook(text, done) {
+    try { const data = await unpackLook(text); loadSetupDialog({ name: "Shared look", data }, done); return true; }
+    catch (e) { done(null, e.message || "Could not read that code."); return false; }
+  }
+  // A link like https://site/#theme=CODE: remembered until the person is logged in and the editor is open
+  let pendingLook = (/^#theme=(bl[01]\.[A-Za-z0-9_-]+)$/.exec(location.hash) || [])[1] || null;
+
   // ── loading a setup: choose which parts of it to take ─────
   // Each part is some top-level settings plus some keys inside style / show.
   const SETUP_PARTS = [
@@ -2456,11 +2537,19 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     l.append(el("span", "", label), i, out);
     return l;
   };
+  // ── the settings panel's own look: dark, light, or whatever the device uses ──
+  const UI_KEY = "biolink.ui";
+  const uiMode = () => { try { return localStorage.getItem(UI_KEY) || "auto"; } catch { return "auto"; } };
+  const lightQuery = matchMedia("(prefers-color-scheme: light)");
+  const applyUi = () => { const m = uiMode(); document.body.dataset.ui = m === "auto" ? (lightQuery.matches ? "light" : "dark") : m === "light" ? "light" : "dark"; };
+  applyUi();
+  if (lightQuery.addEventListener) lightQuery.addEventListener("change", applyUi);
+
   // ── what's new ─────────────────────────────────────────────
   // Each entry: a settings section, when its items were added, and which items ("*" = the whole section). An item is new for
   // someone while it was added after the last time they opened that section; before they have opened it, after their
   // starting point (everybody 6am on 14 Nov 2026 UTC, except the admin, who only gets what came with the new styles).
-  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z";
+  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z", T_SHARE = "2026-11-14T17:40:00Z";
   const NAME_FONTS_NEW = ["Syncopate", "Michroma", "Audiowide", "Bungee", "Fredoka", "Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Cinzel", "Cinzel Decorative", "UnifrakturCook", "Pirata One"];
   const TEXT_FONTS_NEW = ["Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Fredoka", "Cormorant Garamond", "IM Fell English", "Cinzel"];
   const NEWS = [
@@ -2480,6 +2569,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ["bg", T_STYLES, ["mesh", "gradient", "bubbles", "sparkle", "grid"].map((n) => `bg:${n}`).concat(["embers", "sparkles", "bubbles", "petals", "ash", "hearts"].map((n) => `particles:${n}`))],
     ["music", T_AFTER, ["feat:scsearch"]],
     ["setups", T_STYLES, ["feat:looks"]],
+    ["setups", T_SHARE, ["feat:share"]],
+    ["account", T_SHARE, ["feat:uimode"]],
   ];
   const FOLD_ID = { "Colours": "style.colours", "Card": "style.card", "Name": "style.name", "Text font": "style.text", "Buttons": "style.buttons",
     "Discord activity": "style.act", "Cursor": "style.cursor", "Intro": "style.intro", "Entrance": "style.entrance" };
@@ -2771,8 +2862,15 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (!me.user) buildLogin();
     else if (me.mustChange) buildNewPassword(true);
     else if (!mayEdit()) buildNotYours();
-    else if (!news.loaded) loadSeen().then(() => { if (!panel.hidden) { news.base = { ...news.seen }; buildSettings(); } });
-    else { news.base = { ...news.seen }; buildSettings(); }
+    else if (!news.loaded) loadSeen().then(() => { if (!panel.hidden) { news.base = { ...news.seen }; buildSettings(); takePendingLook(); } });
+    else { news.base = { ...news.seen }; buildSettings(); takePendingLook(); }
+  }
+  function takePendingLook() {
+    if (!pendingLook) return;
+    const code = pendingLook; pendingLook = null;
+    history.replaceState(null, "", location.pathname + location.search);
+    activeTab = "setups"; buildSettings();
+    importLook(code, (n, err) => { if (statusEl) { statusEl.textContent = err ? err : `loaded ${n} from the shared look · Save to publish`; statusEl.className = `status-line ${err ? "bad" : "warn"}`; } });
   }
 
   // ── welcome guide: five short steps that set up a new page ──
@@ -3032,12 +3130,26 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         invOut.hidden = false; invNote.value = ""; invMsg.textContent = ""; drawInvites();
       } catch (e) { invMsg.textContent = e.message; }
     });
+    const bkLite = el("a", "btn primary", "Download backup"), bkFull = el("a", "btn", "Download full backup (with uploads)");
+    bkLite.href = "/api/backup"; bkFull.href = "/api/backup?uploads=1"; bkLite.setAttribute("download", ""); bkFull.setAttribute("download", "");
+    const restoreUp = upload("Restore from a backup file", ".ndjson,.json,application/x-ndjson,application/json", async (f, note) => {
+      if (!confirm(`Restore from “${f.name}”? Everything in it replaces what is here now. This can't be undone.`)) return;
+      note.textContent = "restoring…"; note.className = "upload-note";
+      try {
+        const r = await fetch("/api/restore", { method: "POST", headers: { "content-type": "application/x-ndjson" }, body: f });
+        const d = await r.json().catch(() => ({}));
+        note.textContent = r.ok ? `Restored ${d.restored} items${d.skipped ? `, skipped ${d.skipped}` : ""}${d.bad ? `, ${d.bad} unreadable lines` : ""}. Reload the page to see them.` : (d.error || "Could not restore.") + (d.restored ? ` (${d.restored} items were restored first.)` : "");
+      } catch { note.textContent = "Network error."; }
+    });
     pane.append(
       el("p", "muted", "Each user gets a page at /username and can edit only that page. You can edit all of them."),
       section("Invite a friend", el("p", "muted", "Make a link that lets one person create their own account."), pair(invNote, days), invMake, invMsg, invOut, invList),
       section("Create an account by hand", pair(nameIn, create), note, handout),
       section("Everyone", list),
       section("Discord bot", botBox),
+      section("Backup", el("p", "muted", "A copy of everything the site stores: accounts (password hashes included), pages, setups, invites and settings. Keep the file private. The full backup also holds every uploaded song and picture, so it can be large."),
+        pair(bkLite, bkFull), restoreUp.box,
+        el("small", "", "Restoring puts every page, account and setting in the file back, replacing what is there now; anything not in the file is left alone. Logins aren't backed up, so everyone stays logged in only if their session survives. The site's free storage allows about 1,000 writes a day, so a large restore may need a second day.")),
       section("Previews", el("p", "muted", "The link-preview picture (Discord and others) and the list backgrounds on /users are drawn by each owner's browser when they save. Use these to draw them here from each saved page, for anyone whose are missing or out of date. Every kind of preview the site keeps is included, now and in future."), regenAll, prevNote),
     );
     drawInvites();
@@ -3649,10 +3761,20 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       b.addEventListener("click", () => loadSetupDialog({ name, data }, (n) => { if (statusEl) { statusEl.textContent = `loaded ${n} from “${name}” · Save to publish`; statusEl.className = "status-line warn"; } }));
       acts.append(b); rowEl.append(sw, info, acts); looksList.append(rowEl);
     });
+    const shareNote = el("small", "", ""), shareIn = el("textarea"), shareGo = el("button", "btn", "Import…"), shareOut = el("button", "btn primary", "Export my look…");
+    shareIn.rows = 2; shareIn.placeholder = "paste a shared code or link"; shareIn.className = "share-in"; shareIn.setAttribute("aria-label", "Shared look code or link");
+    shareGo.type = "button"; shareOut.type = "button";
+    shareOut.addEventListener("click", exportLookDialog);
+    shareGo.addEventListener("click", () => {
+      if (!shareIn.value.trim()) { shareNote.className = "bad"; shareNote.textContent = "Paste a code or link first."; return; }
+      importLook(shareIn.value, (n, err) => { shareNote.className = err ? "bad" : ""; shareNote.textContent = err || `Loaded ${n}. Press Save to make it live.`; if (!err) shareIn.value = ""; });
+    });
     const setupTab = [
       el("p", "muted", "A setup remembers everything on the page: picture, name, links, colours, background and its sliders, song and lyrics. When you load one you choose which parts to take. Then press Save to put it live."),
       section("Save", pair(setupName, addSetup), setupNote),
       section("Your setups", setupList),
+      tagFeat(section("Share a look", el("p", "muted", "Turn your colours, background, card style and effects into a short code or link to send to a friend, or load one they sent you."),
+        shareOut, shareIn, shareGo, shareNote), "setups", "feat:share"),
       tagFeat(section("Starter looks", el("p", "muted", "Ready-made styles to start from. Pick which parts to take, then tweak and save as your own setup."), looksList), "setups", "feat:looks"),
     ];
 
@@ -3663,6 +3785,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const account = [
       section("Logged in", el("p", "muted", `@${me.user}${me.admin ? " · admin" : ""}${me.user === pageName ? "" : ` · editing @${pageName}'s page`}`),
         me.admin ? el("p", "muted", "Your password is the ADMIN_PASSWORD secret on the worker. New users are made from the admin button above the gear.") : pwBtn, outBtn),
+      tagFeat(section("Settings look", el("p", "muted", "How this settings panel looks on your device. It doesn't change your page."), (() => {
+        const box = el("div", "tiles");
+        [["auto", "Match my device", "linear-gradient(90deg, #0b0b0e 50%, #f4f4f7 50%)"], ["dark", "Dark", "#0b0b0e"], ["light", "Light", "#f4f4f7"]].forEach(([v, label, sw]) => {
+          const b = el("button", "tile"), i = el("i"); b.type = "button"; i.style.background = sw; b.append(i, el("span", "", label));
+          b.setAttribute("aria-pressed", String(uiMode() === v));
+          b.addEventListener("click", () => { try { localStorage.setItem(UI_KEY, v); } catch {} applyUi(); [...box.children].forEach((x) => x.setAttribute("aria-pressed", String(x === b))); });
+          box.append(b);
+        });
+        return box;
+      })()), "account", "feat:uimode"),
       section("This page", pageLink),
       section("Setup guide", el("p", "muted", "A short walk through name, picture, look and links."), (() => { const b = el("button", "btn", "Run the setup guide"); b.type = "button"; b.addEventListener("click", runWelcome); return b; })()),
     ];

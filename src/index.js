@@ -771,6 +771,72 @@ async function api(request, env, ctx, url) {
     return json({ error: "Method not allowed." }, 405);
   }
 
+  // Backups of the whole database, admin only. One JSON object per line: the key, its kind, its value (text, or base64 for
+  // uploads), when it expires and its metadata. Logins and caches are left out: they come back by themselves.
+  if (path === "backup" && method === "GET") {
+    if (!me || !me.admin) return json({ error: "Only the admin can download backups." }, 403);
+    const withUploads = url.searchParams.get("uploads") === "1", enc = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(ctrl) {
+        try {
+          ctrl.enqueue(enc.encode(JSON.stringify({ biolinkBackup: 1, at: new Date().toISOString(), uploads: withUploads }) + "\n"));
+          let cursor;
+          do {
+            const page = await env.KV.list({ cursor, limit: 1000 });
+            cursor = page.list_complete ? undefined : page.cursor;
+            for (const k of page.keys) {
+              if (BACKUP_SKIP.some((re) => re.test(k.name))) continue;
+              const bin = BACKUP_BINARY.test(k.name);
+              if (bin && !withUploads) continue;
+              let line;
+              if (bin) { const buf = await env.KV.get(k.name, "arrayBuffer"); if (!buf) continue; line = { k: k.name, t: "b64", v: bytesToB64(buf) }; }
+              else { const v = await env.KV.get(k.name, "text"); if (v === null) continue; line = { k: k.name, t: "text", v }; }
+              if (k.expiration) line.e = k.expiration;
+              if (k.metadata) line.m = k.metadata;
+              ctrl.enqueue(enc.encode(JSON.stringify(line) + "\n"));
+            }
+          } while (cursor);
+          ctrl.close();
+        } catch (e) { console.error(e); ctrl.error(e); }
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store",
+      "content-disposition": `attachment; filename="biolink-backup-${new Date().toISOString().slice(0, 10)}${withUploads ? "-full" : ""}.ndjson"` } });
+  }
+  // Puts a backup file back. Anything in the file overwrites what is there; anything not in it is left alone.
+  if (path === "restore" && method === "POST") {
+    if (!me || !me.admin) return json({ error: "Only the admin can restore backups." }, 403);
+    if (!request.body) return json({ error: "No file." }, 400);
+    if (Number(request.headers.get("content-length") || 0) > 90_000_000) return json({ error: "That file is too large (90 MB limit)." }, 413);
+    const reader = request.body.getReader(), dec = new TextDecoder();
+    let buf = "", first = true, restored = 0, skipped = 0, bad = 0;
+    const one = async (text) => {
+      if (!text.trim()) return;
+      let o; try { o = JSON.parse(text); } catch { bad++; return; }
+      if (first) { first = false; if (!o || o.biolinkBackup !== 1) throw new Error("not a backup"); return; }
+      if (!o || typeof o.k !== "string" || o.k.length > 512 || (o.t !== "text" && o.t !== "b64") || typeof o.v !== "string" || BACKUP_SKIP.some((re) => re.test(o.k))) { skipped++; return; }
+      const opts = {};
+      if (Number.isFinite(o.e)) { if (o.e < Date.now() / 1000 + 60) { skipped++; return; } opts.expiration = Math.floor(o.e); }
+      if (o.m && typeof o.m === "object") opts.metadata = o.m;
+      await env.KV.put(o.k, o.t === "b64" ? b64ToBytes(o.v) : o.v, opts);
+      restored++;
+    };
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (value) buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, nl); buf = buf.slice(nl + 1); await one(line); if (restored > 20000) throw new Error("too many keys"); }
+        if (done) break;
+      }
+      await one(buf);
+    } catch (e) {
+      console.error(e);
+      return json({ error: e.message === "not a backup" ? "That isn't a backup made by this site." : `Stopped part-way: ${e.message}`, restored }, 400);
+    }
+    return json({ ok: true, restored, skipped, bad });
+  }
+
   // When each settings section was last opened by the logged-in person, for the "new" marks. Private to them.
   if (path === "seen") {
     const fail = signedIn();
@@ -812,6 +878,21 @@ async function api(request, env, ctx, url) {
   }
 
   return json({ error: "Not found." }, 404);
+}
+
+// ── backups ──
+// Left out of a backup: logins, sign-in state, tokens and caches. Uploads (songs and pictures) are only included on request.
+const BACKUP_SKIP = [/^session:/, /^dstate:/, /^sctoken$/, /^scq:/, /^lyr:/];
+const BACKUP_BINARY = /^(track|image|preview|bgthumb):/;
+function bytesToB64(buf) {
+  const u = new Uint8Array(buf); let s = "";
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function b64ToBytes(b) {
+  const s = atob(b), u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  return u;
 }
 
 // ── SoundCloud search: the official API, signed in as the site's own app (client credentials) ──
