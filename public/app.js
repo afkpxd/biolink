@@ -16,8 +16,10 @@
     bgs: {}, // each background's own slider values, e.g. { veins: { speed: 1.4, thick: 2 } }
     bgImage: { on: false, src: "", dim: 0.6, blur: 0, cover: 2 },
     amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1 },
-    show: { uid: true, clock: true, avatar: true, handle: true, bio: true, badges: true, socials: true, links: true, player: true, views: true, presence: true, boot: true, lyrics: true },
-    badges: [], socials: [], links: [], discordId: "",
+    show: { uid: true, clock: true, avatar: true, handle: true, bio: true, socials: true, links: true, player: true, views: true, presence: true, boot: true, lyrics: true },
+    socials: [], links: [], discordId: "",
+    style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
+      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur" },
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
   };
@@ -41,7 +43,7 @@
   let pageUid = null; // set by the server once the page's settings arrive
   const BASE = merge(DEFAULTS, PAGE && PAGE !== OWNER
     ? { ...window.PROFILE, username: PAGE, displayName: PAGE, avatar: "", uid: "", tagline: "", bio: [], location: "",
-      badges: [], socials: [], links: [], discordId: "", music: { track: "phonk" } }
+      socials: [], links: [], discordId: "", music: { track: "phonk" } }
     : window.PROFILE);
   let P = clone(BASE);
   let me = { user: null }; // who is logged in, filled from /api/me
@@ -82,14 +84,74 @@
   const safeUrl = (u) => {
     try { const x = new URL(u, location.href); return /^https?:$/.test(x.protocol) ? x.href : "#"; } catch { return "#"; }
   };
+  // Icons are named "set:name" (any of the 150+ icon sets on Iconify: brands, Lucide, Tabler,
+  // Phosphor, Material, Font Awesome…). A bare name is an older Simple Icons brand name.
+  const iconUrl = (name) => {
+    const m = /^([a-z0-9-]+):([a-z0-9-]+)$/.exec(name);
+    return m ? `https://api.iconify.design/${m[1]}/${m[2]}.svg?color=%23ffffff` : `https://cdn.simpleicons.org/${encodeURIComponent(name)}/ffffff`;
+  };
   const icon = (name) => {
     if (!name) return el("span", "fallback-ico", "↗");
     const img = new Image();
     img.alt = ""; img.loading = "lazy";
-    img.src = `https://cdn.simpleicons.org/${encodeURIComponent(name)}/ffffff`;
-    img.onerror = () => img.replaceWith(el("span", "fallback-ico", name.slice(0, 2)));
+    img.src = iconUrl(name);
+    img.onerror = () => img.replaceWith(el("span", "fallback-ico", name.split(":").pop().slice(0, 2)));
     return img;
   };
+  // A likely icon for a link, from its address: youtube.com → the YouTube logo.
+  const guessIcon = (url) => {
+    try {
+      const h = new URL(url).hostname.replace(/^www\./, "");
+      const known = { "youtu.be": "youtube", "x.com": "x", "twitter.com": "x", "t.me": "telegram", "discord.gg": "discord", "open.spotify.com": "spotify",
+        "music.apple.com": "applemusic", "cash.app": "cashapp", "on.soundcloud.com": "soundcloud" };
+      const n = known[h] || h.split(".").slice(-2, -1)[0];
+      return n ? `simple-icons:${n}` : "";
+    } catch { return ""; }
+  };
+
+  // ── look: card, picture, name, buttons, fonts, entrance ───
+  const STYLE_OPTS = {
+    card: [["glass", "Glass"], ["solid", "Solid"], ["outline", "Outline"], ["neon", "Neon"], ["soft", "Soft"], ["bare", "No card"]],
+    avatar: [["circle", "Circle"], ["rounded", "Rounded"], ["square", "Square"], ["hex", "Hexagon"]],
+    ring: [["spin", "Spinning"], ["solid", "Solid"], ["none", "None"]],
+    name: [["glow", "Glow"], ["gradient", "Gradient"], ["chrome", "Chrome"], ["outline", "Outline"], ["plain", "Plain"]],
+    links: [["slide", "Slide fill"], ["outline", "Outline"], ["solid", "Solid"], ["pill", "Pill"], ["ghost", "Minimal"]],
+    socials: [["square", "Square"], ["round", "Round"], ["bare", "Icon only"]],
+    enter: [["blur", "Flash"], ["rise", "Rise"], ["drop", "Drop"], ["zoom", "Zoom"], ["flip", "Flip"], ["glitch", "Glitch"], ["spin", "Spin"], ["fade", "Fade"]],
+  };
+  // Google Fonts, fetched only when chosen. The value is the font's address on fonts.googleapis.com.
+  const FONTS = {
+    "Space Grotesk": "Space+Grotesk:wght@700", "Inter": "Inter:wght@400;700;800", "Syne": "Syne:wght@700;800", "Unbounded": "Unbounded:wght@700",
+    "Orbitron": "Orbitron:wght@700;900", "Bebas Neue": "Bebas+Neue", "Archivo Black": "Archivo+Black", "Playfair Display": "Playfair+Display:wght@700",
+    "Righteous": "Righteous", "Monoton": "Monoton", "Rubik Mono One": "Rubik+Mono+One", "Press Start 2P": "Press+Start+2P", "VT323": "VT323", "Caveat": "Caveat:wght@700",
+    "JetBrains Mono": "JetBrains+Mono:wght@400;600;800", "Space Mono": "Space+Mono:wght@400;700", "IBM Plex Mono": "IBM+Plex+Mono:wght@400;600;700",
+    "Share Tech Mono": "Share+Tech+Mono", "DM Sans": "DM+Sans:wght@400;700;800",
+  };
+  const NAME_FONTS = ["Space Grotesk", "Inter", "Syne", "Unbounded", "Orbitron", "Bebas Neue", "Archivo Black", "Playfair Display", "Righteous", "Monoton", "Rubik Mono One", "Press Start 2P", "VT323", "Caveat"];
+  const BODY_FONTS = ["JetBrains Mono", "Space Mono", "IBM Plex Mono", "Share Tech Mono", "VT323", "Inter", "DM Sans", "Space Grotesk"];
+  const fontsLoaded = new Set(["Space Grotesk", "JetBrains Mono"]); // these two come with the page
+  function useFont(name) {
+    if (!FONTS[name]) return false;
+    if (!fontsLoaded.has(name)) {
+      fontsLoaded.add(name);
+      const l = document.createElement("link");
+      l.rel = "stylesheet"; l.href = `https://fonts.googleapis.com/css2?family=${FONTS[name]}&display=swap`;
+      document.head.append(l);
+    }
+    return true;
+  }
+  function applyStyle() {
+    const st = P.style || {};
+    for (const k of Object.keys(STYLE_OPTS)) document.body.dataset[k] = STYLE_OPTS[k].some((o) => o[0] === st[k]) ? st[k] : DEFAULTS.style[k];
+    document.body.classList.toggle("no-corners", st.corners === false);
+    root.style.setProperty("--display", `"${useFont(st.nameFont) ? st.nameFont : "Space Grotesk"}", sans-serif`);
+    root.style.setProperty("--mono", `"${useFont(st.bodyFont) ? st.bodyFont : "JetBrains Mono"}", ui-monospace, monospace`);
+  }
+  // Plays the card's entrance again, to preview it from settings.
+  function replayEnter() {
+    const c = document.querySelector(".card");
+    c.style.animation = "none"; void c.offsetWidth; c.style.animation = "";
+  }
 
   // ── render: rebuilds everything that comes from the config ─
   const nameEl = $("name");
@@ -125,16 +187,6 @@
     $("handle").textContent = handle;
     $("handle").hidden = !sh.handle || !handle;
 
-    const badges = $("badges");
-    badges.replaceChildren();
-    badges.hidden = !sh.badges;
-    (P.badges || []).forEach((b) => {
-      const li = el("li", "", b.icon);
-      li.dataset.tip = b.label || "";
-      li.setAttribute("aria-label", b.label || "");
-      badges.append(li);
-    });
-
     const socials = $("socials");
     socials.replaceChildren();
     socials.hidden = !sh.socials;
@@ -166,7 +218,9 @@
     renderLyrics();
     const m = P.music, t = TRACKS[m.track];
     $("track-title").textContent = t ? t.title : m.track === "off" ? "no music" : m.title || "custom track";
-    $("track-artist").textContent = t ? t.artist : m.track === "off" ? "" : m.artist || "";
+    const broken = sc && sc.error; // SoundCloud refused the track: say so where the artist would be
+    $("track-artist").textContent = broken ? sc.error : t ? t.artist : m.track === "off" ? "" : m.artist || "";
+    $("track-artist").classList.toggle("bad", !!broken);
     $("enter-text").textContent = P.enterText || "click to enter";
     if (!sh.presence) { $("presence").hidden = true; $("status").hidden = true; }
   }
@@ -756,6 +810,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   const vol = $("vol");
   let sc = null; // state of the hidden SoundCloud player, when that is the track
   let scInfo = null; // settings hook: called with the track's details once it loads
+  let scStatus = null; // settings hook: called with a message about the track (problem = true when it cannot play)
+  const SC_BLOCKED = "SoundCloud can't play this track here: it is missing, private, or blocked on other sites (common for big-label songs). Upload the file instead.";
   const scUrl = (v) => {
     try { const u = new URL(String(v || "").trim()); return u.protocol === "https:" && /(^|\.)soundcloud\.com$/.test(u.hostname) && u.pathname.length > 1 ? u.href : ""; }
     catch { return ""; }
@@ -863,6 +919,13 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       fr.src = `https://w.soundcloud.com/player/?url=${encodeURIComponent(url)}&auto_play=false&show_artwork=false&visual=false`;
       document.body.append(fr);
       const mark = (on) => { st.paused = !on; st.at = performance.now(); if (sc === st) { playing = on; document.body.classList.toggle("playing", on); } };
+      const fail = (msg) => {
+        if (st.dead || st.error) return;
+        st.error = msg;
+        if (sc === st) { playing = false; document.body.classList.remove("playing"); render(); }
+        if (scStatus) scStatus(msg, true);
+      };
+      const slow = setTimeout(() => { if (!st.w) fail("SoundCloud didn't load this link. Check that it is a public track."); }, 12000);
       loadSC().then((SC) => {
         if (st.dead) return;
         const w = SC.Widget(fr), E = SC.Widget.Events;
@@ -871,15 +934,24 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
           st.w = w;
           applyGain();
           w.getDuration((d) => (st.dur = d / 1000));
-          w.getCurrentSound((snd) => { if (snd && scInfo) scInfo(snd); });
+          w.getCurrentSound((snd) => {
+            if (!snd) return fail("That link isn't a playable SoundCloud track.");
+            if (snd.policy === "BLOCK" || snd.streamable === false) return fail(SC_BLOCKED);
+            if (scInfo) scInfo(snd);
+            if (snd.policy === "SNIP" && scStatus) scStatus("SoundCloud only allows a 30-second preview of this track on other sites. Upload the file for the full song.", true);
+          });
           if (st.want) w.play();
+          // Asked to play but nothing ever arrives: most likely blocked. Only the owner is told,
+          // since a browser that refuses to start sound by itself looks the same.
+          setTimeout(() => { if (!st.dead && st.want && !st.got && !st.error && scStatus) scStatus("SoundCloud hasn't started this track. If it never plays, it is probably blocked outside soundcloud.com.", true); }, 9000);
         });
-        w.bind(E.PLAY_PROGRESS, (e) => { st.pos = (e.currentPosition || 0) / 1000; st.at = performance.now(); });
+        w.bind(E.PLAY_PROGRESS, (e) => { st.pos = (e.currentPosition || 0) / 1000; st.at = performance.now(); st.got = true; });
+        w.bind(E.ERROR, () => fail(SC_BLOCKED));
         w.bind(E.PLAY, () => mark(true));
         w.bind(E.PAUSE, () => mark(false));
         w.bind(E.FINISH, () => { st.pos = 0; w.seekTo(0); w.play(); }); // loop, like the other tracks
       }).catch(() => console.warn("SoundCloud player failed to load"));
-      stopTrack = () => { st.dead = true; fr.remove(); if (sc === st) sc = null; out.disconnect(); };
+      stopTrack = () => { st.dead = true; clearTimeout(slow); fr.remove(); if (sc === st) sc = null; out.disconnect(); };
       return;
     }
     if (m.track === "custom") {
@@ -1103,6 +1175,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       pic.style.filter = `brightness(${Number.isFinite(dim) ? Math.max(0, Math.min(1.5, dim)) : 0.6}) blur(${Math.max(0, Math.min(40, soft))}px)`;
     }
     $("bg").style.filter = blur ? `blur(${blur}px)` : "";
+    applyStyle();
     render();
     syncMusic();
   }
@@ -1346,6 +1419,107 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     box.mark();
     return box;
   };
+  // A collapsible block, so a long tab reads as a short list of headings.
+  const fold = (title, open, ...kids) => {
+    const d = el("details", "fold"), box = el("div", "fold-body");
+    d.open = open;
+    box.append(...kids.map((k) => k.box || k));
+    d.append(el("summary", "", title), box);
+    return d;
+  };
+  const COMMON_ICONS = ["discord", "youtube", "twitch", "instagram", "tiktok", "x", "spotify", "soundcloud", "github", "steam", "telegram", "snapchat",
+    "roblox", "kick", "paypal", "cashapp", "applemusic", "reddit"].map((n) => `simple-icons:${n}`)
+    .concat(["lucide:mail", "lucide:link", "lucide:globe", "lucide:music", "lucide:shopping-bag", "lucide:heart"]);
+  const ICON_SETS = [["", "All"], ["simple-icons", "Brands"], ["lucide", "Lucide"], ["tabler", "Tabler"], ["ph", "Phosphor"], ["mdi", "Material"],
+    ["fa6-brands,fa6-solid", "Font Awesome"], ["logos", "Colour logos"]];
+  let pickerEl = null;
+  // Search box and grid of icons, opened under the row being edited.
+  function openIconPicker(after, onPick) {
+    if (pickerEl) pickerEl.remove();
+    const box = (pickerEl = el("div", "icon-picker")), grid = el("div", "icon-grid"), note = el("small", "", "");
+    const q = el("input"); q.type = "text"; q.placeholder = "search icons, e.g. discord, mail, star"; q.spellcheck = false;
+    let prefixes = "", timer, gen = 0;
+    const done = (name) => { onPick(name); box.remove(); pickerEl = null; };
+    const show = (names) => grid.replaceChildren(...names.map((n) => {
+      const b = el("button", "icon-cell"); b.type = "button"; b.title = n;
+      b.append(icon(n));
+      b.addEventListener("click", () => done(n));
+      return b;
+    }));
+    const run = async () => {
+      const term = q.value.trim(), mine = ++gen;
+      if (!term) { note.textContent = ""; show(COMMON_ICONS); return; }
+      note.textContent = "searching…";
+      try {
+        const u = new URLSearchParams({ query: term, limit: "64" });
+        if (prefixes) u.set("prefixes", prefixes);
+        const d = await (await fetch(`https://api.iconify.design/search?${u}`)).json();
+        if (mine !== gen) return;
+        show(d.icons || []);
+        note.textContent = (d.icons || []).length ? "" : "No icons found. Try another word or source.";
+      } catch { note.textContent = "Icon search is unavailable right now."; }
+    };
+    const sets = el("div", "chips");
+    ICON_SETS.forEach(([p, label]) => {
+      const b = el("button", "chip", label); b.type = "button";
+      b.setAttribute("aria-pressed", String(p === ""));
+      b.addEventListener("click", () => { prefixes = p; [...sets.children].forEach((c) => c.setAttribute("aria-pressed", String(c === b))); run(); });
+      sets.append(b);
+    });
+    q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 250); });
+    const none = el("button", "btn", "No icon"); none.type = "button"; none.addEventListener("click", () => done(""));
+    const shut = el("button", "btn", "Cancel"); shut.type = "button"; shut.addEventListener("click", () => { box.remove(); pickerEl = null; });
+    box.append(q, sets, grid, note, pair(none, shut));
+    after.after(box);
+    show(COMMON_ICONS);
+    q.focus();
+  }
+  // An editable list of links or social icons: one card per entry, with icon, fields, move and delete.
+  const listEditor = (key, kind, addLabel) => {
+    const box = el("div", "rows"), wrap = el("div", "sub");
+    const draw = () => {
+      const arr = (P[key] = Array.isArray(P[key]) ? P[key] : []);
+      box.replaceChildren(...arr.map((it, i) => {
+        const r = el("div", "erow"), main = el("div", "erow-main"), acts = el("div", "erow-acts");
+        const ib = el("button", "icon-pick"); ib.type = "button"; ib.title = "Choose icon";
+        const drawIcon = () => ib.replaceChildren(icon(it.icon));
+        const setIcon = (n) => { it.icon = n; if (kind === "social") it.label = n.split(":").pop(); drawIcon(); changed(); };
+        ib.addEventListener("click", () => openIconPicker(r, setIcon));
+        drawIcon();
+        const url = text(() => it.url, (v) => (it.url = v.trim()), "https://…");
+        url.addEventListener("change", () => { if (!it.icon && it.url) setIcon(guessIcon(it.url)); }); // pick the site's logo by itself
+        if (kind === "link") main.append(pair(text(() => it.title, (v) => (it.title = v), "title"), text(() => it.subtitle, (v) => (it.subtitle = v), "small text (optional)")), url);
+        else main.append(url);
+        const mk = (label, tip, fn, off) => { const b = el("button", "btn icon", label); b.type = "button"; b.title = tip; b.disabled = !!off; b.addEventListener("click", () => { fn(); draw(); changed(); }); return b; };
+        acts.append(
+          mk("↑", "Move up", () => arr.splice(i - 1, 0, arr.splice(i, 1)[0]), i === 0),
+          mk("↓", "Move down", () => arr.splice(i + 1, 0, arr.splice(i, 1)[0]), i === arr.length - 1),
+          mk("✕", "Remove", () => arr.splice(i, 1)),
+        );
+        r.append(ib, main, acts);
+        return r;
+      }));
+      if (!arr.length) box.append(el("p", "muted", kind === "link" ? "No link buttons yet." : "No social icons yet."));
+    };
+    const add = el("button", "btn up", `+ ${addLabel}`); add.type = "button";
+    add.addEventListener("click", () => { P[key].push(kind === "link" ? { title: "", subtitle: "", url: "", icon: "" } : { icon: "", label: "", url: "" }); draw(); changed(); box.lastElementChild.querySelector("input").focus(); });
+    draw();
+    wrap.append(box, add);
+    return wrap;
+  };
+  // One button per font, each written in that font.
+  const fontTiles = (key, names) => {
+    const box = el("div", "font-tiles");
+    const cur = () => (P.style || {})[key] || DEFAULTS.style[key];
+    names.forEach((n) => {
+      useFont(n);
+      const b = el("button", "ftile", n); b.type = "button"; b.style.fontFamily = `"${n}", sans-serif`;
+      b.setAttribute("aria-pressed", String(cur() === n));
+      b.addEventListener("click", () => { (P.style = P.style || clone(DEFAULTS.style))[key] = n; [...box.children].forEach((c) => c.setAttribute("aria-pressed", String(c === b))); changed(); });
+      box.append(b);
+    });
+    return box;
+  };
   const section = (title, ...kids) => {
     const s = el("section", "sec");
     s.append(el("h3", "", title), ...kids);
@@ -1479,7 +1653,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     draw();
   }
 
-  const TABS = [["profile", "Profile"], ["cards", "Cards"], ["theme", "Theme"], ["bg", "Background"], ["music", "Music"], ["links", "Links"], ["setups", "Setups"], ["account", "Account"]];
+  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["bg", "Background"], ["music", "Music"], ["setups", "Setups"], ["account", "Account"]];
   let activeTab = "profile";
   let setups = [], setupsLoaded = false; // fetched once per login
   // Small CSS sketches of each background, drawn in the current colours.
@@ -1508,9 +1682,21 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     headRow.append(el("h2", "", "Settings"), close);
 
     // profile
-    const avatarUrl = text(() => (String(P.avatar).startsWith("data:") ? "" : P.avatar), (v) => (P.avatar = v), "image URL, or upload below");
+    const avatarUrl = text(() => (String(P.avatar).startsWith("data:") ? "" : P.avatar), (v) => (P.avatar = v), "image or GIF link, or upload below");
     const pic = upload("Upload picture", "image/*", async (f, note) => {
       try {
+        if (f.type === "image/gif") {
+          // Redrawing a GIF would freeze it on its first frame, so the file itself is stored.
+          if (f.size > 6 * 1024 * 1024) { note.textContent = "GIFs can be up to 6 MB."; return; }
+          note.textContent = "uploading…";
+          const r = await fetch("/api/image", { method: "PUT", headers: { "content-type": "image/gif" }, body: f });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) { note.textContent = d.error || "Upload failed."; return; }
+          P.avatar = d.src; avatarUrl.value = "";
+          note.textContent = `${f.name} (animated)`;
+          changed();
+          return;
+        }
         // shrink to a 256px square so it fits comfortably in saved settings
         const bmp = await createImageBitmap(f);
         const c = document.createElement("canvas"); c.width = c.height = 256;
@@ -1531,13 +1717,12 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       row("Discord ID", text(() => P.discordId, (v) => { P.discordId = v.trim(); loadPresence(); }, "for live presence"), "Needs your account in discord.gg/lanyard"),
     ];
 
-    // cards
+    // what is shown
     const cardNames = [["uid", "UID tag"], ["views", "View count"], ["clock", "Location + clock"], ["avatar", "Picture"], ["handle", "@handle line"],
-      ["bio", "Bio"], ["badges", "Badges"], ["presence", "Discord presence"], ["socials", "Social icons"], ["links", "Link buttons"],
-      ["player", "Music player"], ["lyrics", "Lyrics"], ["boot", "Terminal intro"]];
+      ["bio", "Bio"], ["presence", "Discord presence"], ["socials", "Social icons"], ["links", "Link buttons"],
+      ["player", "Music player"], ["lyrics", "Lyrics"]];
     const grid = el("div", "toggles");
     cardNames.forEach(([k, label]) => grid.append(toggle(label, () => P.show[k], (v) => (P.show[k] = v))));
-    const cards = [el("p", "muted", "Switch off anything you don't want on the page."), grid];
 
     // theme
     const same = (c) => c.every((x, i) => x.toLowerCase() === accent[i].toLowerCase());
@@ -1555,7 +1740,22 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       pickers.append(l);
       pickerEls.push(c);
     });
-    const theme = [section("Presets", presets), section("Custom colours", pickers)];
+    const sty = () => (P.style = P.style || clone(DEFAULTS.style));
+    const opt = (k, after) => choices(STYLE_OPTS[k], () => sty()[k] || DEFAULTS.style[k], (v) => { sty()[k] = v; if (after) setTimeout(after, 40); });
+    const replay = el("button", "btn", "▶ Play it again"); replay.type = "button"; replay.addEventListener("click", replayEnter);
+    const two = (...kids) => { const g = el("div", "toggles"); g.append(...kids); return g; };
+    const styleTab = [
+      fold("Colours", true, presets, group("Your own colours", pickers)),
+      fold("Card", false, group("Card style", opt("card")),
+        two(toggle("Corner brackets", () => sty().corners !== false, (v) => (sty().corners = v)), toggle("3D tilt", () => P.fx.tilt, (v) => (P.fx.tilt = v)))),
+      fold("Picture", false, group("Shape", opt("avatar")), group("Ring around it", opt("ring"))),
+      fold("Name", false, group("Effect", opt("name")), group("Font", fontTiles("nameFont", NAME_FONTS))),
+      fold("Text font", false, el("p", "muted", "Used for everything except your name."), fontTiles("bodyFont", BODY_FONTS)),
+      fold("Buttons", false, group("Link buttons", opt("links")), group("Social icons", opt("socials"))),
+      fold("Entrance", false, group("How the card appears after the click", opt("enter", replayEnter)), replay,
+        toggle("Terminal intro before entering", () => P.show.boot, (v) => (P.show.boot = v))),
+      fold("Show or hide", false, el("p", "muted", "Switch off anything you don't want on the page."), grid),
+    ];
 
     // background
     const fxGrid = el("div", "toggles");
@@ -1682,14 +1882,24 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       P.music.soundcloud = v.trim();
       scNote.textContent = !v.trim() ? "" : scUrl(v) ? "loading track…" : "That doesn't look like a SoundCloud track link.";
     }, "https://soundcloud.com/artist/track");
+    scStatus = (msg, problem) => { if (scIn.isConnected) { scNote.textContent = msg; scNote.classList.toggle("bad", !!problem); } };
     scInfo = (snd) => {
       if (!scIn.isConnected) return;
+      scNote.classList.remove("bad");
       P.music.title = titleIn.value = snd.title || ""; P.music.artist = artistIn.value = (snd.user && snd.user.username) || "";
       scNote.textContent = `Loaded ${P.music.title}${P.music.artist ? ` — ${P.music.artist}` : ""}.`;
       changed();
     };
-    const scRow = row("SoundCloud track link", scIn);
-    scRow.append(scNote);
+    const scRow = el("div", "sub");
+    const scFind = text(() => "", () => {}, "song or artist to look for");
+    const scGo = el("button", "btn", "Search on SoundCloud ↗"); scGo.type = "button";
+    const scOpen = () => window.open(`https://soundcloud.com/search/sounds?q=${encodeURIComponent(scFind.value.trim() || P.music.title || "")}`, "_blank", "noopener");
+    scGo.addEventListener("click", scOpen);
+    scFind.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); scOpen(); } });
+    const scLink = row("SoundCloud track link", scIn);
+    scLink.append(scNote);
+    scRow.append(scLink, group("Don't have the link?", pair(scFind, scGo), el("small", "", "Opens SoundCloud's search in a new tab. Copy the track's link from there and paste it above.")));
+    if (sc && sc.error) scStatus(sc.error, true);
 
     // lyrics
     const lyNote = el("small", "", "Find online looks for word-by-word timing first. Timed lines look like [00:12.50] words; plain lines are spread evenly. Bracketed ad-libs like (yeah) are hidden.");
@@ -1701,28 +1911,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       if (!title) { lyNote.textContent = "Fill in the song title first."; return; }
       lyNote.textContent = "searching…";
       const dur = (songTime() || {}).d || 0;
-      // First choice: lyrics with a time for every word.
-      let got = null;
+      // The worker tries several services and returns the best it finds: word-timed, line-timed, then plain.
       try {
         const r = await api(`/api/lyrics?${new URLSearchParams({ title, artist: P.music.artist || "", duration: dur ? dur.toFixed(1) : "" })}`, "GET");
-        if (r.ok) got = await r.json();
-      } catch {}
-      if (got && got.words) { setLyrics(got.lyrics, `Word-by-word lyrics found for ${got.title} — ${got.artist}.`); return; }
-      try {
-        const q = new URLSearchParams({ track_name: title });
-        if (P.music.artist) q.set("artist_name", P.music.artist.split(",")[0].trim());
-        const list = await (await fetch(`https://lrclib.net/api/search?${q}`)).json();
-        const near = (x) => (dur ? Math.abs((x.duration || 0) - dur) : 0);
-        const timed = (Array.isArray(list) ? list : []).filter((x) => x.syncedLyrics).sort((a, b) => near(a) - near(b))[0];
-        const any = timed || (Array.isArray(list) ? list : []).find((x) => x.plainLyrics);
-        if (!timed && got) { setLyrics(got.lyrics, `Line-timed lyrics found for ${got.title} — ${got.artist}.`); return; }
-        if (!any) { lyNote.textContent = "Nothing found. Paste the lyrics and use Tap to sync."; return; }
-        setLyrics(timed ? timed.syncedLyrics : any.plainLyrics,
-          `${timed ? "Line-timed" : "Untimed"} lyrics found for ${any.trackName} — ${any.artistName}.`);
-      } catch {
-        if (got) setLyrics(got.lyrics, `Line-timed lyrics found for ${got.title} — ${got.artist}.`);
-        else lyNote.textContent = "Could not reach the lyrics service.";
-      }
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { lyNote.textContent = d.error || "Nothing found. Paste the lyrics and use Tap to sync."; return; }
+        const what = { word: "Word-by-word", line: "Line-timed", plain: "Untimed" }[d.kind] || "Lyrics";
+        setLyrics(d.lyrics, `${what} lyrics found for ${d.title} — ${d.artist} (from ${d.source}).`
+          + (d.busy && d.kind !== "word" ? " Word timing was unavailable just now; press Find online again in a minute." : "")
+          + (d.kind === "plain" ? " Use Tap to sync to time them." : ""));
+      } catch { lyNote.textContent = "Could not reach the lyrics service."; }
     });
     const lrc = upload("Upload .lrc", ".lrc,.txt,text/plain", async (f, note) => {
       if (f.size > 200_000) { note.textContent = "That file is too large to be lyrics."; return; }
@@ -1777,18 +1975,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
 
     // links
     const linkSec = [
-      row("Link buttons", area(() => (P.links || []).map((l) => [l.title, l.subtitle, l.url, l.icon].join(" | ")).join("\n"),
-        (v) => (P.links = lines(v).map(cols).map(([title, subtitle, url, ic]) => ({ title, subtitle, url, icon: ic }))),
-        "Title | subtitle | https://… | icon", 4), "One per row. Icon names from simpleicons.org, e.g. youtube, discord, twitch."),
-      row("Social icons", area(() => (P.socials || []).map((s) => [s.icon, s.url].join(" | ")).join("\n"),
-        (v) => (P.socials = lines(v).map(cols).map(([ic, url]) => ({ icon: ic, label: ic, url }))),
-        "icon | https://…", 4)),
-      row("Badges", area(() => (P.badges || []).map((b) => [b.icon, b.label].join(" | ")).join("\n"),
-        (v) => (P.badges = lines(v).map(cols).map(([ic, label]) => ({ icon: ic, label }))),
-        "♛ | label", 2)),
+      section("Link buttons", el("p", "muted", "The big buttons on your card. Paste a link and its icon is picked for you; click the icon to change it."), listEditor("links", "link", "Add link button")),
+      section("Social icons", el("p", "muted", "The small row of icons under your bio."), listEditor("socials", "social", "Add social icon")),
     ];
 
-    // tabs
     // setups: named snapshots of the whole page, kept privately on the worker
     const setupList = el("div", "setups"), setupNote = el("small", "", "loading…");
     const snapshot = () => clone(P);
@@ -1847,7 +2037,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("This page", pageLink),
     ];
 
-    const content = { profile, cards, theme, bg: background, music, links: linkSec, setups: setupTab, account };
+    const content = { profile, links: linkSec, style: styleTab, bg: background, music, setups: setupTab, account };
+    if (!content[activeTab]) activeTab = "profile";
     const tabBar = el("div", "tabs"); tabBar.setAttribute("role", "tablist");
     const body = el("div", "panel-body");
     const panes = {};
@@ -1873,7 +2064,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const save = el("button", "btn primary", "Save"); save.type = "button";
     const reset = el("button", "btn", "Reset"); reset.type = "button";
     reset.title = "Back to a blank starting page (still needs Save)";
-    statusEl = el("p", "status-line", dirty ? "unsaved changes" : "");
+    statusEl = el("p", "status-line", dirty ? "unsaved changes" : "changes preview live · Save to publish");
     if (dirty) statusEl.classList.add("warn");
     save.addEventListener("click", async () => {
       statusEl.textContent = "saving…"; statusEl.className = "status-line";

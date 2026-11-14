@@ -25,15 +25,18 @@ window.PROFILE = {
   // Strength of the overlays and card effects. 1 = normal, 0 = none.
   amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1 },
 
+  // The look of the card. Every option is listed in settings → Style.
+  style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
+    nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur" },
+
   // Which cards are visible.
   show: {
-    uid: true, clock: true, avatar: true, handle: true, bio: true, badges: true,
+    uid: true, clock: true, avatar: true, handle: true, bio: true,
     socials: true, links: true, player: true, views: true, presence: true, boot: true,
   },
 
-  badges: [], // { icon: "♛", label: "OG" }
-  socials: [], // { icon: "discord", label: "Discord", url: "https://discord.gg/invite" }
-  links: [], // { title: "YouTube", subtitle: "my channel", url: "https://youtube.com/@you", icon: "youtube" }
+  socials: [], // { icon: "simple-icons:discord", label: "discord", url: "https://discord.gg/invite" }
+  links: [], // { title: "YouTube", subtitle: "my channel", url: "https://youtube.com/@you", icon: "simple-icons:youtube" }
 
   discordId: "", // live presence via Lanyard (join discord.gg/lanyard first)
 

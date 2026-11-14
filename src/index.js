@@ -290,7 +290,7 @@ async function api(request, env, ctx, url) {
     const fail = signedIn();
     if (fail) return fail;
     const q = url.searchParams;
-    return wordLyrics((q.get("title") || "").slice(0, 200), (q.get("artist") || "").slice(0, 200), Number(q.get("duration")) || 0);
+    return findLyrics(env, (q.get("title") || "").slice(0, 200), (q.get("artist") || "").slice(0, 200), Number(q.get("duration")) || 0);
   }
 
   return json({ error: "Not found." }, 404);
@@ -356,9 +356,14 @@ async function whoAmI(env, me) {
   };
 }
 
-// Finds lyrics with a time for every word (from NetEase's public lyrics service) and returns
-// them as enhanced LRC: "[00:18.94] <00:18.94>We're <00:19.21>no <00:19.39>strangers".
-async function wordLyrics(title, artist, duration) {
+// Finds the best lyrics available for a song, trying several services in turn:
+//   1. NetEase   a time for every word   → "[00:18.94] <00:18.94>We're <00:19.21>no …" (enhanced LRC)
+//   2. LRCLIB    a time for every line
+//   3. NetEase   a time for every line
+//   4. LRCLIB, then lyrics.ovh   plain text, no times
+// NetEase sometimes refuses Cloudflare's addresses for a while, so its calls are retried, a
+// word-timed hit is remembered for a month, and "busy" tells the page word timing may come back.
+async function findLyrics(env, title, artist, duration) {
   if (!title.trim()) return json({ error: "Fill in the song title first." }, 400);
   const ua = { "user-agent": "Mozilla/5.0", referer: "https://music.163.com/" };
   const norm = (s) => String(s || "").toLowerCase().replace(/[(（\[].*?[)）\]]/g, "").replace(/[^\p{L}\p{N}]+/gu, "");
@@ -367,9 +372,10 @@ async function wordLyrics(title, artist, duration) {
   const tag = (v) => norm((/[(（\[](.*?)[)）\]]/.exec(String(v || "")) || [])[1]);
   const stamp = (ms) => `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${((ms % 60000) / 1000).toFixed(3).padStart(6, "0")}`;
   const credit = /^\s*(作词|作曲|编曲|制作人|混音|母带|录音|监制|出品|发行|lyrics?(\s+by)?|composed(\s+by)?|composer|produced(\s+by)?|producer|written(\s+by)?|arranged(\s+by)?)\s*[:：]/i;
+
   // Titles often arrive as file or upload names: "Artist - Song [Official Audio] - CHANNEL".
   // Strip the noise, then try each " - " piece that is not the artist as the song name.
-  // Only whole phrases, so a song really called "Video Games" keeps its name.
+  // Only whole phrases are removed, so a song really called "Video Games" keeps its name.
   const noise = /\bofficial\s+(music\s+)?(audio|video|visuali[sz]er|lyrics?\s*video)\b|\blyrics?\s+video\b|\b(hd|hq|4k)$/gi;
   const clean = (v) => String(v || "").replace(/[\[(（【][^\])）】]*(official|audio|video|lyric|visuali|hd|hq|4k|explicit|prod)[^\])）】]*[\])）】]/gi, " ")
     .replace(noise, " ").replace(/\.(mp3|wav|flac|m4a|ogg|opus|aac)$/i, "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
@@ -384,28 +390,48 @@ async function wordLyrics(title, artist, duration) {
   }
   add(clean(title), artist);
   add(title, artist);
+  guesses.splice(4);
+
+  const cacheKey = `lyr:${(await sha(`${norm(title)}|${norm(artist)}|${Math.round(duration / 5)}`)).slice(0, 32)}`;
+  const cached = await env.KV.get(cacheKey, "json");
+  if (cached) return json(cached);
+
+  // A NetEase call, retried while it answers with its "prove you're human" page. Null = still refused.
+  let busy = false;
+  const netease = async (u) => {
+    for (let i = 0; i < 3; i++) {
+      try {
+        const d = await (await fetch(u, { headers: ua })).json();
+        if (d && d.code === 200) return d;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 350 * (i + 1)));
+    }
+    busy = true;
+    return null;
+  };
+  const rank = (list, g, name, by, secs) => list.map((x) => {
+    const n = norm(name(x)), who = norm(g.artist.split(",")[0]), want = norm(g.title);
+    const gap = duration ? Math.abs(secs(x) - duration) : 0;
+    const score = (n === want ? 3 : n.includes(want) || want.includes(n) ? 1.5 : -5)
+      + (tag(name(x)) === tag(g.title) ? 0.5 : tag(name(x)) ? -2 : 0)
+      + (who ? (norm(by(x)).includes(who) ? 2 : -1) : 0) + (duration ? (gap < 3 ? 2 : gap < 8 ? 1 : -1) : 0);
+    return { x, score };
+  }).filter((r) => r.score >= 1.5).sort((a, b) => b.score - a.score);
+
+  // 1 + 3. NetEase: word times if it has them, otherwise keep its line times as a fallback.
+  let neLine = null;
   try {
     let ranked = [];
-    for (const g of guesses.slice(0, 4)) {
-      const s = await fetch(`https://music.163.com/api/search/get?type=1&limit=10&s=${encodeURIComponent(`${bare(g.title)} ${g.artist}`.trim())}`, { headers: ua });
-      const songs = ((await s.json()).result || {}).songs || [];
-      const want = norm(g.title), who = norm(g.artist.split(",")[0]);
-      ranked = songs.map((x) => {
-        const name = norm(x.name), by = norm((x.artists || []).map((a) => a.name).join(" "));
-        const gap = duration ? Math.abs((x.duration || 0) / 1000 - duration) : 0;
-        const score = (name === want ? 3 : name.includes(want) || want.includes(name) ? 1.5 : -5)
-          + (tag(x.name) === tag(g.title) ? 0.5 : tag(x.name) ? -2 : 0)
-          + (who ? (by.includes(who) ? 2 : -1) : 0) + (duration ? (gap < 3 ? 2 : gap < 8 ? 1 : -1) : 0);
-        return { x, score };
-      }).filter((r) => r.score >= 1.5).sort((a, b) => b.score - a.score).slice(0, 4);
+    for (const g of guesses) {
+      const d = await netease(`https://music.163.com/api/search/get?type=1&limit=10&s=${encodeURIComponent(`${bare(g.title)} ${g.artist}`.trim())}`);
+      if (!d) break; // refused: more searches would only be refused too
+      ranked = rank((d.result || {}).songs || [], g, (x) => x.name, (x) => (x.artists || []).map((a) => a.name).join(" "), (x) => (x.duration || 0) / 1000).slice(0, 3);
       if (ranked.length) break;
     }
-
-    let plain = null;
     for (const { x } of ranked) {
-      const r = await fetch(`https://music.163.com/api/song/lyric/v1?id=${x.id}&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0`, { headers: ua });
-      const d = await r.json();
-      const found = { title: x.name, artist: (x.artists || []).map((a) => a.name).join(", ") };
+      const d = await netease(`https://music.163.com/api/song/lyric/v1?id=${x.id}&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0`);
+      if (!d) break;
+      const found = { title: x.name, artist: (x.artists || []).map((a) => a.name).join(", "), source: "NetEase" };
       const lines = [];
       for (const row of String((d.yrc || {}).lyric || "").split("\n")) {
         const m = /^\[(\d+),(\d+)\](.*)$/.exec(row);
@@ -415,17 +441,48 @@ async function wordLyrics(title, artist, duration) {
         for (let i = 1; i + 2 < parts.length; i += 3) { text += parts[i + 2]; out += `<${stamp(+parts[i])}>${parts[i + 2]}`; }
         if (text.trim() && !credit.test(text)) lines.push(`[${stamp(+m[1])}] ${out.trimEnd()}`);
       }
-      if (lines.length > 3) return json({ ...found, words: true, lyrics: lines.join("\n") });
-      if (!plain) {
+      if (lines.length > 3) {
+        const hit = { ...found, kind: "word", lyrics: lines.join("\n") };
+        await env.KV.put(cacheKey, JSON.stringify(hit), { expirationTtl: 30 * 86400 });
+        return json(hit);
+      }
+      if (!neLine) {
         const lrc = String((d.lrc || {}).lyric || "").split("\n")
           .filter((l) => /^\[\d+:\d+/.test(l) && !credit.test(l.replace(/\[[^\]]*\]/g, ""))).join("\n");
-        if (lrc.trim()) plain = { ...found, words: false, lyrics: lrc };
+        if (lrc.trim()) neLine = { ...found, kind: "line", lyrics: lrc };
       }
     }
-    return plain ? json(plain) : json({ error: "No lyrics found for that song." }, 404);
-  } catch {
-    return json({ error: "The lyrics service could not be reached." }, 502);
+  } catch { busy = true; }
+
+  // 2 + 4. LRCLIB: an open lyrics database with line times for most songs.
+  let libLine = null, libPlain = null;
+  try {
+    for (const g of guesses) {
+      const q = new URLSearchParams({ track_name: bare(g.title) });
+      if (g.artist) q.set("artist_name", g.artist.split(",")[0].trim());
+      const list = await (await fetch(`https://lrclib.net/api/search?${q}`, { headers: { "user-agent": "biolink (lyrics lookup)" } })).json();
+      const ranked = rank(Array.isArray(list) ? list : [], g, (x) => x.trackName || x.name || "", (x) => x.artistName || "", (x) => x.duration || 0);
+      const timed = ranked.find((r) => r.x.syncedLyrics), plain = ranked.find((r) => r.x.plainLyrics);
+      const as = (r, kind, text) => ({ title: r.x.trackName, artist: r.x.artistName, source: "LRCLIB", kind, lyrics: text });
+      if (timed && !libLine) libLine = as(timed, "line", timed.x.syncedLyrics);
+      if (plain && !libPlain) libPlain = as(plain, "plain", plain.x.plainLyrics);
+      if (libLine) break;
+    }
+  } catch {}
+
+  let best = libLine || neLine || libPlain;
+  // 5. lyrics.ovh: plain text only, as a last resort.
+  if (!best) {
+    try {
+      const g = guesses.find((x) => x.artist) || null;
+      if (g) {
+        const d = await (await fetch(`https://api.lyrics.ovh/v1/${encodeURIComponent(g.artist.split(",")[0].trim())}/${encodeURIComponent(bare(g.title))}`)).json();
+        if (d && typeof d.lyrics === "string" && d.lyrics.trim()) best = { title: g.title, artist: g.artist, source: "lyrics.ovh", kind: "plain", lyrics: d.lyrics.replace(/\r/g, "").replace(/\n{2,}/g, "\n") };
+      }
+    } catch {}
   }
+  if (best) return json({ ...best, busy });
+  return json({ error: busy ? "The lyrics services are busy right now. Try again in a minute." : "No lyrics found for that song.", busy }, busy ? 503 : 404);
 }
 
 // Deletes uploads that neither the live settings nor any saved setup still uses.
