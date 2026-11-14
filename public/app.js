@@ -747,7 +747,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const cache = {};
     let cur = null, curName = "";
     const rgb = (h) => { const n = parseInt(String(h).replace("#", ""), 16) || 0; return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
-    const scale = 0.7; // below native res keeps phones cool
+    let scale = 0.7; // below native res keeps phones cool; lowered further if frames run slow
     function sync() {
       if (!cur) return;
       gl.uniform2f(cur.u.r, cv.width, cv.height);
@@ -759,16 +759,28 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       gl.viewport(0, 0, cv.width, cv.height);
       sync();
     }
+    let fadeTimer = 0;
     function set(name) {
       if (!SCENES[name]) name = "veins";
       if (name === curName) return;
+      // Switching from one background to another dips through black instead of cutting.
+      if (cur && !reduced && !document.hidden) {
+        clearTimeout(fadeTimer);
+        cv.style.transition = "opacity .16s ease"; cv.style.opacity = "0";
+        fadeTimer = setTimeout(() => { swap(name); cv.style.opacity = ""; setTimeout(() => (cv.style.transition = ""), 260); }, 170);
+        curName = name; // so repeated calls during the fade don't queue more
+        return;
+      }
+      swap(name);
+    }
+    function swap(name) {
       if (!cache[name]) {
         const pr = gl.createProgram();
         gl.attachShader(pr, vsh);
         gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, head + SCENES[name].src + tail));
         gl.bindAttribLocation(pr, 0, "p");
         gl.linkProgram(pr);
-        if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.warn(name, gl.getProgramInfoLog(pr)); return; }
+        if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.warn(name, gl.getProgramInfoLog(pr)); curName = ""; return; }
         const u = {};
         ["r", "t", "m", "a", "c1", "c2", "c3", "zm", "br", "vg", "im", "K"].forEach((n) => (u[n] = gl.getUniformLocation(pr, n)));
         cache[name] = { pr, u };
@@ -778,15 +790,21 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       sync();
       if (reduced) frame(performance.now());
     }
-    let clock = 0, last = 0;
+    let clock = 0, last = 0, slow = 0;
     function frame(now, once) {
       // Our own clock, so the speed slider slows or stops time without a jump.
-      clock += Math.min(100, now - last) / 1000 * tv("speed");
+      const dms = Math.min(100, now - last);
+      clock += dms / 1000 * tv("speed");
       last = now;
+      // A machine that can't keep up gets a lower resolution rather than a stuttering page.
+      if (once !== true && !reduced && dms > 0) {
+        slow = dms > 26 ? slow + 1 : Math.max(0, slow - 2);
+        if (slow > 70 && scale > 0.45) { scale = Math.max(0.45, scale - 0.1); slow = 0; resize(); }
+      }
       if (cur) {
-        const pull = tv("mouse");
-        mouse.sx += (mouse.x - mouse.sx) * 0.05;
-        mouse.sy += (mouse.y - mouse.sy) * 0.05;
+        const pull = tv("mouse"), follow = 1 - Math.exp(-dms / 320);
+        mouse.sx += (mouse.x - mouse.sx) * follow;
+        mouse.sy += (mouse.y - mouse.sy) * follow;
         gl.uniform1f(cur.u.t, clock);
         gl.uniform2f(cur.u.m, 0.5 + (mouse.sx - 0.5) * pull, 0.5 + (0.5 - mouse.sy) * pull);
         gl.uniform1f(cur.u.a, level * tv("react"));
@@ -855,9 +873,12 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   const tilt = $("tilt"), panel = $("panel");
   const fx = $("fx"), fxc = fx.getContext("2d");
   const parts = [];
-  const fxResize = () => { fx.width = innerWidth; fx.height = innerHeight; };
+  let dpr = 1;
+  const fxResize = () => { dpr = Math.min(2, devicePixelRatio || 1); fx.width = Math.round(innerWidth * dpr); fx.height = Math.round(innerHeight * dpr); };
   addEventListener("resize", fxResize); fxResize();
-  const flat = () => { root.style.setProperty("--rx", "0deg"); root.style.setProperty("--ry", "0deg"); };
+  // The card's tilt eases toward where the pointer wants it, instead of jumping with every move.
+  const tl = { rx: 0, ry: 0, tx: 0, ty: 0 };
+  const flat = () => { tl.tx = 0; tl.ty = 0; };
 
   addEventListener("pointermove", (e) => {
     mouse.x = e.clientX / innerWidth; mouse.y = e.clientY / innerHeight;
@@ -867,44 +888,79 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       const dx = (e.clientX - (b.left + b.width / 2)) / innerWidth;
       const dy = (e.clientY - (b.top + b.height / 2)) / innerHeight;
       const k = amount("amt", "tilt");
-      root.style.setProperty("--ry", `${dx * 20 * k}deg`);
-      root.style.setProperty("--rx", `${-dy * 18 * k}deg`);
-    }
+      tl.ty = dx * 20 * k; tl.tx = -dy * 18 * k;
+    } else flat();
     root.style.setProperty("--mx", `${((e.clientX - b.left) / b.width) * 100}%`);
     root.style.setProperty("--my", `${((e.clientY - b.top) / b.height) * 100}%`);
-    if (P.fx.trail !== false && parts.length < 220 && !panel.contains(e.target)) burst(e.clientX, e.clientY, 1, 0.8);
+    if (P.fx.trail !== false && parts.length < 220 && !panel.contains(e.target)) burst(e.clientX, e.clientY, 1, 0.8, true);
   });
   addEventListener("pointerdown", (e) => { if (!reduced && P.fx.click !== false && !panel.contains(e.target)) burst(e.clientX, e.clientY, 26, 6); });
   document.addEventListener("pointerleave", flat);
 
-  function burst(x, y, n, speed) {
+  // A soft glow dot per colour, drawn once and stamped, which is much cheaper than a blurred shadow per particle.
+  const glow = {};
+  const hexA = (h, a) => { const n = parseInt(String(h).replace("#", ""), 16) || 0; return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
+  const sprite = (col) => glow[col] || (glow[col] = (() => {
+    const z = 48, k = document.createElement("canvas"); k.width = k.height = z;
+    const g = k.getContext("2d"), r = g.createRadialGradient(z / 2, z / 2, 0, z / 2, z / 2, z / 2);
+    r.addColorStop(0, "rgba(255,255,255,.95)"); r.addColorStop(0.14, hexA(col, 0.95)); r.addColorStop(0.4, hexA(col, 0.32)); r.addColorStop(1, hexA(col, 0));
+    g.fillStyle = r; g.fillRect(0, 0, z, z);
+    return k;
+  })());
+  // trail: tiny and quick; spark: a click; the rest of the burst is a ring that opens from the click
+  function burst(x, y, n, speed, trail) {
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, v = Math.random() * speed;
-      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 0.3, g: 0.06, drag: 0.96, life: 1, decay: 0.025,
-        c: accent[(Math.random() * 2) | 0], s: 1 + Math.random() * 2 });
+      const a = Math.random() * Math.PI * 2, v = (trail ? 0.25 + Math.random() * 0.75 : 0.3 + Math.random() * 0.7) * speed;
+      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - (trail ? 0.15 : 0.5), g: trail ? 0.02 : 0.07, drag: trail ? 0.93 : 0.955, life: 1,
+        decay: trail ? 0.03 + Math.random() * 0.02 : 0.016 + Math.random() * 0.012, c: accent[trail ? [0, 0, 2][(Math.random() * 3) | 0] : (Math.random() * 3) | 0], s: trail ? 0.7 + Math.random() * 1.2 : 1 + Math.random() * 2.2 });
     }
+    if (n >= 20) parts.push({ ring: true, x, y, r: 4, vr: speed * 1.6, life: 1, decay: 0.035, c: accent[0] });
   }
-  (function drawFx() {
-    fxc.clearRect(0, 0, fx.width, fx.height);
-    // embers drift up from the bottom, thicker on the beat
+  let lastFx = performance.now();
+  function drawFx(now) {
+    const dt = Math.min(3, (now - lastFx) / 16.667 || 1); lastFx = now;
+    // tilt eases toward its target
+    const ease = 1 - Math.exp(-dt * 0.17);
+    if (Math.abs(tl.tx - tl.rx) > 0.005 || Math.abs(tl.ty - tl.ry) > 0.005) {
+      tl.rx += (tl.tx - tl.rx) * ease; tl.ry += (tl.ty - tl.ry) * ease;
+      root.style.setProperty("--rx", `${tl.rx.toFixed(2)}deg`); root.style.setProperty("--ry", `${tl.ry.toFixed(2)}deg`);
+    }
+    fxc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fxc.clearRect(0, 0, innerWidth, innerHeight);
+    fxc.globalCompositeOperation = "lighter";
+    // embers drift up from the bottom, thicker on the beat; each sways on its own and twinkles
     const emb = amount("amt", "embers");
-    const want = (0.18 + level * 0.6) * emb;
+    const want = (0.18 + level * 0.6) * emb * dt;
     for (let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0); n > 0 && !reduced && P.fx.embers && parts.length < 220 * Math.max(1, emb); n--) {
-      parts.push({ x: Math.random() * fx.width, y: fx.height + 6, vx: (Math.random() - 0.5) * 0.6, vy: -(0.6 + Math.random() * 1.8),
-        g: 0, drag: 1, life: 1, decay: 0.003 + Math.random() * 0.004, c: accent[(Math.random() * 2) | 0], s: 0.8 + Math.random() * 1.6, ember: true });
+      const depth = 0.5 + Math.random();
+      parts.push({ x: Math.random() * innerWidth, y: innerHeight + 8, vx: (Math.random() - 0.5) * 0.4, vy: -(0.5 + Math.random() * 1.4) * depth,
+        g: 0, drag: 1, life: 1, decay: 0.0025 + Math.random() * 0.0035, c: accent[(Math.random() * 3) | 0], s: (0.7 + Math.random() * 1.4) * depth, ember: true, ph: Math.random() * 6.283, age: 0 });
     }
     for (let i = parts.length - 1; i >= 0; i--) {
-      const s = parts[i];
-      if (s.ember) s.vx += (Math.random() - 0.5) * 0.08;
-      s.x += s.vx; s.y += s.vy; s.vy += s.g; s.vx *= s.drag; s.life -= s.decay;
-      if (s.life <= 0 || (s.ember && !P.fx.embers)) { parts.splice(i, 1); continue; }
-      fxc.globalAlpha = Math.min(1, s.life * 1.5);
-      fxc.fillStyle = s.c;
-      fxc.shadowColor = s.c; fxc.shadowBlur = 10;
-      fxc.beginPath(); fxc.arc(s.x, s.y, s.s * (s.ember ? 1 : s.life), 0, 6.283); fxc.fill();
+      const p = parts[i];
+      p.life -= p.decay * dt;
+      if (p.life <= 0 || (p.ember && !P.fx.embers)) { parts.splice(i, 1); continue; }
+      if (p.ring) {
+        p.r += p.vr * dt; p.vr *= Math.pow(0.93, dt);
+        fxc.globalAlpha = Math.max(0, p.life) * 0.7; fxc.strokeStyle = p.c; fxc.lineWidth = 1 + p.life * 2;
+        fxc.beginPath(); fxc.arc(p.x, p.y, p.r, 0, 6.283); fxc.stroke();
+        continue;
+      }
+      let alpha = Math.min(1, p.life * 1.5);
+      if (p.ember) {
+        p.age += dt;
+        p.vx += Math.sin(p.age * 0.035 + p.ph) * 0.018 * dt;
+        alpha *= Math.min(1, p.age / 24) * (0.7 + 0.3 * Math.sin(p.age * 0.13 + p.ph));
+      }
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.g * dt; const d = Math.pow(p.drag, dt); p.vx *= d; if (!p.ember) p.vy *= d;
+      const r = p.s * (p.ember ? 3.4 : 2.4 + p.life * 2);
+      fxc.globalAlpha = alpha;
+      fxc.drawImage(sprite(p.c), p.x - r, p.y - r, r * 2, r * 2);
     }
+    fxc.globalAlpha = 1; fxc.globalCompositeOperation = "source-over";
     requestAnimationFrame(drawFx);
-  })();
+  }
+  requestAnimationFrame(drawFx);
 
   // ── music: three synthesised tracks, or a custom file ─────
   const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
@@ -1557,6 +1613,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (!reduced && kind !== "none" && !skipSplash) {
       boot.classList.add(`intro-${kind}`);
       await INTROS[kind](boot);
+      boot.classList.add("done");
     } else boot.hidden = true;
     if (skipSplash) { enterNow(false); return; } // no splash: show the page straight away
     $("enter").classList.add("ready");
