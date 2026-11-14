@@ -1195,3 +1195,20 @@ body[data-react="all"] { --r-scale: .045; --r-glow: 130px; --r-lift: 9px; --r-bo
 /* live on Twitch */
 .live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #ff3b3b; box-shadow: 0 0 10px #ff3b3b; animation: pulse 1.4s ease-in-out infinite; vertical-align: 1px; }
 .act-live { border-left-color: #ff3b3b; box-shadow: 0 20px 50px -20px #000, 0 0 30px -14px #ff3b3b; }
+
+/* ── swipe the card right: lyrics take the page ── */
+.card-wrap { touch-action: pan-y; }
+body.entered .card-wrap { translate: var(--card-x, 0px) 0; transition: transform .05s linear, opacity .3s ease .05s, translate .65s cubic-bezier(.2, .8, .2, 1); }
+body.dragging-card { user-select: none; -webkit-user-select: none; }
+body.dragging-card .card-wrap { transition: transform .05s linear, opacity .3s ease .05s; }
+#lyrics { transition: opacity .7s ease .35s, right .65s cubic-bezier(.2, .8, .2, 1); }
+body.lyric-focus #lyrics { right: 500px; } /* the card's width, a margin and a gap */
+body.lyric-focus .ly-line { max-width: 20em; font-size: clamp(44px, 5.6vw, 96px); }
+body.lyric-focus #activity { opacity: 0 !important; pointer-events: none; }
+#card-back {
+  position: absolute; left: -38px; top: 50%; translate: 0 -50%; z-index: 4; width: 28px; height: 56px; display: none; place-items: center;
+  font-size: 14px; color: var(--c1t, var(--c1)); background: rgba(0, 0, 0, .55); border: 1px solid var(--line); transition: border-color .15s, background .15s;
+}
+#card-back:hover, #card-back:focus-visible { border-color: var(--c1); background: color-mix(in srgb, var(--c1) 22%, rgba(0, 0, 0, .55)); outline: 0; }
+body.lyric-focus #card-back { display: grid; }
+.embed #card-back, .joining #card-back { display: none !important; }

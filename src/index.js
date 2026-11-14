@@ -28,6 +28,7 @@ const BLOBS = {
   image: { type: "image/", max: 8 * 1024 * 1024, wrong: "That is not an image.", big: "Image is too large (limit 8 MB)." },
 };
 
+const viewPending = new Map(), viewFlushed = new Map(); // views counted since the last write, per page
 const adminName = (env) => String(env.ADMIN_USER || "afkp").toLowerCase();
 // The admin's data predates accounts and stays under the original plain keys.
 const keyFor = (env, kind, user) => (user === adminName(env) ? kind : `${kind}:${user}`);
@@ -37,7 +38,11 @@ export default {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       try { return await api(request, env, ctx, url); }
-      catch (e) { console.error(e); return json({ error: "Something went wrong on the server." }, 500); }
+      catch (e) {
+        console.error(e);
+        if (/429|too many requests|limit exceeded|put.*limit/i.test(String((e && e.message) || e))) return json({ error: "The site has used up its free storage allowance for today, so changes can't be saved right now. It resets at midnight UTC." }, 503);
+        return json({ error: "Something went wrong on the server." }, 500);
+      }
     }
     const jm = /^\/join\/([a-f0-9]{40})\/?$/.exec(url.pathname);
     if (jm && (request.method === "GET" || request.method === "HEAD")) return serveJoin(request, env, url);
@@ -382,9 +387,16 @@ async function api(request, env, ctx, url) {
   if (path === "views") {
     if (!(await exists(page))) return json({ views: null });
     const key = keyFor(env, "views", page);
-    let views = parseInt((await env.KV.get(key)) || "0", 10) || 0;
-    if (method === "POST") { views += 1; await env.KV.put(key, String(views)); }
-    return json({ views });
+    const stored = parseInt((await env.KV.get(key)) || "0", 10) || 0;
+    if (method === "POST") {
+      viewPending.set(key, (viewPending.get(key) || 0) + 1);
+      if (Date.now() - (viewFlushed.get(key) || 0) > 120000) {
+        viewFlushed.set(key, Date.now());
+        const add = viewPending.get(key); viewPending.set(key, 0);
+        ctx.waitUntil(env.KV.put(key, String(stored + add)).catch(() => viewPending.set(key, (viewPending.get(key) || 0) + add)));
+      }
+    }
+    return json({ views: stored + (viewPending.get(key) || 0) });
   }
 
   // ── accounts ──────────────────────────────────────────────
@@ -427,7 +439,7 @@ async function api(request, env, ctx, url) {
     if (!me) return json({ error: "Log in first." }, 401);
     if (me.admin) return json({ error: "The admin password is set on the worker: npx wrangler secret put ADMIN_PASSWORD" }, 400);
     const b = (await body(2000)).value || {};
-    { const w = await rlWait(env, "pw", me.user, 5); if (w) return tooMany(w); await rlHit(env, "pw", me.user, 3600); }
+    { const w = memLimit("pw", me.user, 5, 3600); if (w) return tooMany(w); }
     const next = String(b.password || "");
     if (next.length < 8 || next.length > 200) return json({ error: "Use at least 8 characters." }, 400);
     const rec = me.rec;
@@ -578,9 +590,11 @@ async function api(request, env, ctx, url) {
   // ── invites ───────────────────────────────────────────────
   if (path === "invite" && read) {
     const t = String(url.searchParams.get("t") || "");
-    { const ip = ipOf(request), w = await rlWait(env, "invite", ip, 40); if (w) return tooMany(w); await rlHit(env, "invite", ip, 600); }
+    const ip = ipOf(request);
+    { const w = await rlWait(env, "invite", ip, 40); if (w) return tooMany(w); }
     const inv = INVITE.test(t) ? await env.KV.get(`invite:${t}`, "json") : null;
     if (!inv || inv.usedBy || inv.exp < Date.now()) {
+      await rlHit(env, "invite", ip, 600);
       await new Promise((r) => setTimeout(r, 400));
       return json({ valid: false, reason: !inv ? "unknown" : inv.usedBy ? "used" : "expired" }, 404);
     }
@@ -588,10 +602,12 @@ async function api(request, env, ctx, url) {
   }
   if (path === "join" && method === "POST") {
     const b = (await body(2000)).value || {};
-    { const ip = ipOf(request), w = await rlWait(env, "join", ip, 10); if (w) return tooMany(w); await rlHit(env, "join", ip, 3600); }
+    const jip = ipOf(request);
+    { const w = await rlWait(env, "join", jip, 10); if (w) return tooMany(w); }
     const t = String(b.token || ""), name = String(b.name || "").trim().toLowerCase().replace(/^@/, ""), password = String(b.password || "");
     const inv = INVITE.test(t) ? await env.KV.get(`invite:${t}`, "json") : null;
     if (!inv || inv.usedBy || inv.exp < Date.now()) {
+      await rlHit(env, "join", jip, 3600);
       await new Promise((r) => setTimeout(r, 600)); // slow down guessing
       return json({ error: "This invite link has already been used or has expired." }, 410);
     }
@@ -693,7 +709,7 @@ async function api(request, env, ctx, url) {
       delete keep.discord; delete keep._own;
       const sy = keep.sync && typeof keep.sync === "object" ? keep.sync : {};
       keep.sync = { pfp: !!sy.pfp, username: !!sy.username, presence: !!sy.presence, decoration: !!sy.decoration };
-      { const w = await rlWait(env, "save", me.user, 120); if (w) return tooMany(w); await rlHit(env, "save", me.user, 3600); }
+      { const w = memLimit("save", me.user, 120, 3600); if (w) return tooMany(w); }
       const prev = (await env.KV.get(keyFor(env, "config", page), "json")) || {};
       await env.KV.put(keyFor(env, "config", page), JSON.stringify(keep));
       ctx.waitUntil(recordHistory(env, page, me.user, prev, keep).catch((e) => console.error(e)));
@@ -755,7 +771,7 @@ async function api(request, env, ctx, url) {
     const fail = signedIn();
     if (fail) return fail;
     if (!env.STEAM_API_KEY) return json({ configured: false });
-    { const w = await rlWait(env, "steamr", me.user, 20); if (w) return tooMany(w); await rlHit(env, "steamr", me.user, 600); }
+    { const w = memLimit("steamr", me.user, 20, 600); if (w) return tooMany(w); }
     try {
       const r = await steamResolve(env, url.searchParams.get("q"));
       return r ? json({ configured: true, ...r }) : json({ configured: true, error: "Couldn't find that Steam profile. Paste its link, or the 17-digit number." }, 404);
@@ -787,7 +803,7 @@ async function api(request, env, ctx, url) {
     const fail = signedIn();
     if (fail) return fail;
     if (!env.TWITCH_CLIENT_ID || !env.TWITCH_CLIENT_SECRET) return json({ configured: false });
-    { const w = await rlWait(env, "twr", me.user, 20); if (w) return tooMany(w); await rlHit(env, "twr", me.user, 600); }
+    { const w = memLimit("twr", me.user, 20, 600); if (w) return tooMany(w); }
     const q = String(url.searchParams.get("q") || "").trim(), m = /twitch\.tv\/([a-z0-9_]{3,25})/i.exec(q), login = (m ? m[1] : q.replace(/^@/, "")).toLowerCase();
     if (!TW_LOGIN.test(login)) return json({ configured: true, error: "Paste your channel link or its name." }, 400);
     try {
@@ -863,7 +879,7 @@ async function api(request, env, ctx, url) {
     if (method === "PUT") {
       const fail = signedIn();
       if (fail) return fail;
-      { const w = await rlWait(env, "upload", me.user, 40); if (w) return tooMany(w); await rlHit(env, "upload", me.user, 3600); }
+      { const w = memLimit("upload", me.user, 40, 3600); if (w) return tooMany(w); }
       const type = (request.headers.get("content-type") || "").split(";")[0].trim();
       // No SVG: it can carry scripts, and these files are served from the site's own address.
       if (!type.startsWith(rule.type) || type.includes("svg")) return json({ error: rule.wrong }, 415);
@@ -974,7 +990,7 @@ async function api(request, env, ctx, url) {
     if (!env.SOUNDCLOUD_CLIENT_ID || !env.SOUNDCLOUD_CLIENT_SECRET) return json({ configured: false });
     const q = (url.searchParams.get("q") || "").replace(/\s+/g, " ").trim().slice(0, 120);
     if (q.length < 2) return json({ error: "Type at least two letters." }, 400);
-    { const w = await rlWait(env, "scs", me.user, 20); if (w) return tooMany(w); await rlHit(env, "scs", me.user, 60); }
+    { const w = memLimit("scs", me.user, 20, 60); if (w) return tooMany(w); }
     try { return json({ configured: true, results: await scSearch(env, q) }); }
     catch (e) { console.error(e); return json({ configured: true, error: "SoundCloud search failed. Try again in a moment." }, 502); }
   }
@@ -1002,6 +1018,16 @@ async function rlHit(env, name, who, windowSec) {
   const cur = v && v.until > now ? v : { n: 0, until: now + windowSec * 1000 };
   cur.n++;
   await env.KV.put(key, JSON.stringify(cur), { expirationTtl: Math.max(60, Math.ceil((cur.until - now) / 1000)) });
+}
+const memHits = new Map();
+// Counts this try and returns 0, or returns the seconds to wait once the limit is reached.
+function memLimit(name, who, max, windowSec) {
+  const k = name + "|" + who, now = Date.now();
+  let v = memHits.get(k);
+  if (!v || v.until <= now) { v = { n: 0, until: now + windowSec * 1000 }; memHits.set(k, v); if (memHits.size > 5000) for (const [kk, vv] of memHits) if (vv.until <= now) memHits.delete(kk); }
+  if (v.n >= max) return Math.max(1, Math.ceil((v.until - now) / 1000));
+  v.n++;
+  return 0;
 }
 const tooMany = (secs) => {
   const r = json({ error: `Too many tries. Please wait ${secs >= 120 ? Math.ceil(secs / 60) + " minutes" : secs + " seconds"} and try again.` }, 429);
@@ -1141,8 +1167,8 @@ async function scToken(env) {
 // case for big-label songs), "preview" means only a 30-second clip plays there.
 async function scSearch(env, q) {
   const key = `scq:${hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(q.toLowerCase())))}`;
-  const cached = await env.KV.get(key, "json");
-  if (cached) return cached;
+  const ck = new Request(`https://scsearch.cache/${key}`), hit = await caches.default.match(ck); // the free edge cache, not storage
+  if (hit) return hit.json();
   const call = async () => fetch(`${scApi(env)}/tracks?${new URLSearchParams({ q, limit: "12", access: "playable,preview,blocked" })}`, { headers: { authorization: `OAuth ${await scToken(env)}`, accept: "application/json; charset=utf-8" } });
   let r = await call();
   if (r.status === 401) { await env.KV.delete("sctoken"); r = await call(); }
@@ -1157,7 +1183,7 @@ async function scSearch(env, q) {
     return { title: text(t.title, 120), artist: text(t.user && t.user.username, 80), url, ms: Number(t.duration) || 0,
       art: /^https:\/\/[a-z0-9.-]+\.sndcdn\.com\/[^\s"'<>]+$/i.test(art) ? art : "", access: blocked ? "blocked" : t.access === "preview" ? "preview" : "playable" };
   }).filter(Boolean);
-  await env.KV.put(key, JSON.stringify(results), { expirationTtl: 600 });
+  await caches.default.put(ck, new Response(JSON.stringify(results), { headers: { "content-type": "application/json", "cache-control": "public, max-age=600" } }));
   return results;
 }
 

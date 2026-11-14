@@ -520,11 +520,12 @@
   (async () => {
     try {
       if (JOIN || EMBED) return; // the invite page is nobody's page, and examples are not visits
-      const seen = sessionStorage.getItem(`seen:${PAGE}`);
+      let last = 0; try { last = +localStorage.getItem(`viewed:${PAGE}`) || 0; } catch {}
+      const seen = Date.now() - last < 6 * 3600 * 1000; // counted already in the last six hours
       const r = await fetch(`/api/views${Q}`, { method: seen ? "GET" : "POST" });
       const { views } = await r.json();
       if (typeof views !== "number") return;
-      sessionStorage.setItem(`seen:${PAGE}`, "1");
+      if (!seen) { try { localStorage.setItem(`viewed:${PAGE}`, String(Date.now())); } catch {} }
       viewCount = views;
       $("views").hidden = !P.show.views;
       $("top").hidden = false;
@@ -1231,6 +1232,45 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     requestAnimationFrame(drawFx);
   }
   requestAnimationFrame(drawFx);
+
+  // ── swipe the card to the right: the page's focus moves to the lyrics, which grow to fill the space the card leaves ──
+  let lyricFocus = false, sw = null;
+  const wideEnough = () => innerWidth >= 1041;
+  const cardShift = () => Math.max(0, innerWidth / 2 - 246); // how far the card moves to sit close against the right edge
+  function setLyricFocus(on) {
+    if (on && (EMBED || JOIN || !wideEnough() || $("lyrics").hidden)) on = false; // no lyrics, or no room: nothing to focus on
+    lyricFocus = on;
+    document.body.classList.toggle("lyric-focus", on);
+    root.style.setProperty("--card-x", on ? `${cardShift()}px` : "0px");
+  }
+  setInterval(() => { if (lyricFocus && ($("lyrics").hidden || !wideEnough())) setLyricFocus(false); }, 400);
+  addEventListener("resize", () => { if (lyricFocus) root.style.setProperty("--card-x", `${cardShift()}px`); });
+  tilt.addEventListener("pointerdown", (e) => {
+    if (EMBED || JOIN || e.button > 0 || !wideEnough() || $("lyrics").hidden || e.target.closest("a, button, input, textarea, select, canvas, #play")) return;
+    sw = { id: e.pointerId, x: e.clientX, y: e.clientY, drag: false, dx: 0 };
+  });
+  addEventListener("pointermove", (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (!sw.drag) {
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) { sw.drag = true; document.body.classList.add("dragging-card"); if (getSelection) getSelection().removeAllRanges(); }
+      else if (Math.abs(dy) > 16) { sw = null; return; } // mostly vertical: a scroll, not a swipe
+    }
+    if (sw.drag) { sw.dx = dx; root.style.setProperty("--card-x", `${Math.min(cardShift(), Math.max(0, (lyricFocus ? cardShift() : 0) + dx))}px`); }
+  });
+  const endSwipe = (e) => {
+    if (!sw || (e && e.pointerId !== sw.id)) return;
+    const s = sw; sw = null;
+    document.body.classList.remove("dragging-card");
+    if (!s.drag) return;
+    setLyricFocus(s.dx > 70 ? true : s.dx < -70 ? false : lyricFocus); // a short drag snaps back
+  };
+  addEventListener("pointerup", endSwipe); addEventListener("pointercancel", endSwipe);
+  $("card-back").addEventListener("click", () => setLyricFocus(false));
+  addEventListener("keydown", (e) => { // the arrow keys do the same
+    if ((e.key !== "ArrowRight" && e.key !== "ArrowLeft") || !panel.hidden || (e.target.closest && e.target.closest("input, textarea, select"))) return;
+    setLyricFocus(e.key === "ArrowRight");
+  });
 
   // ── music: three synthesised tracks, or a custom file ─────
   const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
@@ -2734,11 +2774,20 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     node.addEventListener("click", () => dismissNew(sec, key, tag), { once: true });
     return node;
   };
+  // What each person has seen is kept in their browser (the server stays out of it, so opening a section costs no storage write).
+  // The first time on a browser, an older record kept on the server is read once and copied over.
+  const newsKey = () => `biolink.news.${me.user || ""}`;
   async function loadSeen() {
-    try { const r = await fetch("/api/seen"); const d = await r.json().catch(() => ({})); news.seen = r.ok && d.seen && typeof d.seen === "object" ? d.seen : {}; news.items = new Set(r.ok && Array.isArray(d.items) ? d.items : []); } catch { news.seen = {}; news.items = new Set(); }
+    let rec = null;
+    try { rec = JSON.parse(localStorage.getItem(newsKey()) || "null"); } catch {}
+    if (!rec) {
+      try { const r = await fetch("/api/seen"); const d = await r.json().catch(() => ({})); rec = r.ok && d.seen && typeof d.seen === "object" ? { seen: d.seen, items: Array.isArray(d.items) ? d.items : [] } : { seen: {}, items: [] }; } catch { rec = { seen: {}, items: [] }; }
+      try { localStorage.setItem(newsKey(), JSON.stringify(rec)); } catch {}
+    }
+    news.seen = rec.seen && typeof rec.seen === "object" ? rec.seen : {}; news.items = new Set(Array.isArray(rec.items) ? rec.items : []);
     news.loaded = true;
   }
-  const putSeen = () => { clearTimeout(news.putTimer); news.putTimer = setTimeout(() => api("/api/seen", "PUT", { seen: news.seen, items: [...news.items].slice(-500) }).catch(() => {}), 500); };
+  const putSeen = () => { try { localStorage.setItem(newsKey(), JSON.stringify({ seen: news.seen, items: [...news.items].slice(-500) })); } catch {} };
   function refreshMarks() {
     Object.entries(news.folds).forEach(([id, d]) => { const m = d.querySelector(":scope > summary .fold-new"); if (m) m.hidden = !liveNew(id); });
     Object.entries(news.tabs).forEach(([id, t]) => t.classList.toggle("has-new", newsSections.some((sec) => newsTab(sec) === id && liveNew(sec))));
