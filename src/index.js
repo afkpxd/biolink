@@ -51,8 +51,6 @@ async function servePage(request, env, url, user) {
   const cfg = (await env.KV.get(keyFor(env, "config", user), "json")) || {};
   const str = (v, d = "") => (typeof v === "string" && v.trim() ? v.trim() : d);
   const handle = str(cfg.username, user), name = str(cfg.displayName, handle);
-  const bio = Array.isArray(cfg.bio) ? cfg.bio.filter((x) => typeof x === "string" && x.trim()).join(" · ") : "";
-  const desc = (bio || str(cfg.tagline) || `@${handle}'s page`).slice(0, 200);
   const title = name.toLowerCase() === handle.toLowerCase() ? `@${handle}` : `${name} (@${handle})`;
   const accent = Array.isArray(cfg.accent) && /^#[0-9a-f]{6}$/i.test(cfg.accent[0]) ? cfg.accent[0] : "#ff1a3c";
   // Best picture first: the stored snapshot of the page, else the profile picture when it is a plain link.
@@ -63,10 +61,11 @@ async function servePage(request, env, url, user) {
   const set = (value) => ({ element(e) { if (value) e.setAttribute("content", value); else e.remove(); } });
   const out = new HTMLRewriter()
     .on("title", { element(e) { e.setInnerContent(title); } })
-    .on('meta[name="description"]', set(desc))
+    .on('meta[name="description"]', set(""))
     .on('meta[name="theme-color"]', set(accent)) // Discord colours the embed's edge with this
-    .on('meta[property="og:title"]', set(title))
-    .on('meta[property="og:description"]', set(desc))
+    // Link previews show only "@user on host" and the picture: no bio text.
+    .on('meta[property="og:title"]', set(`@${handle} on ${url.host}`))
+    .on('meta[property="og:description"]', set(""))
     .on('meta[property="og:url"]', set(`${url.origin}/${user === adminName(env) ? "" : user}`))
     .on('meta[property="og:image"]', set(image))
     .on('meta[property="og:image:width"]', set(shot ? "1200" : ""))

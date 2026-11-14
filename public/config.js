@@ -14,7 +14,7 @@ window.PROFILE = {
   timezone: "", // e.g. "Europe/London". Empty = visitor's local time.
 
   accent: ["#ff1a3c", "#ff6a00", "#ffffff"], // main, secondary, highlight
-  // veins | nebula | smoke | magma | storm | silk | ink | web | caustics | galaxy | eclipse | void
+  // veins | nebula | smoke | magma | storm | silk | ink | web | caustics | galaxy | eclipse | rain | clouds | void
   background: "veins",
   fx: { scan: true, grain: true, embers: true, tilt: true },
   // Each background keeps its own slider values, set from the settings panel,

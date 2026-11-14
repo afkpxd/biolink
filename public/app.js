@@ -477,6 +477,46 @@ vec3 col=c1*corona*(.5+.8*a)+c2*corona*corona*.45+c3*ring*(.4+.6*rays)*K.z;
 col*=smoothstep(R-.004,R+.004,rad);
 float st=hash(floor(gl_FragCoord.xy/2.));
 return col+vec3(.004)+c1*.03*exp(-rad*2.)+step(.9985,st)*.5*smoothstep(R+.2,R+.6,rad);}` },
+    rain: { label: "Rain", opts: [["amount","Rain amount",0.2,2.5,1],["wind","Wind slant",-1.5,1.5,0],["mist","Mist",0,3,1],["len","Streak length",0.4,2.5,1]], src: `vec3 scene(vec2 uv){
+vec2 q=uv+(m-.5)*.12;
+float mist=fbm(q*1.4+vec2(t*.03,-t*.01))*.6+fbm(q*2.8-vec2(t*.05,0.))*.4;
+vec3 col=vec3(.005,.006,.011)+c1*.08*smoothstep(.1,.9,mist)*K.z*(.45+smoothstep(.4,-.6,q.y));
+col+=mix(c1,c2,.4)*.07*K.z*smoothstep(0.,-.6,q.y)*fbm(q*vec2(1.,3.)+t*.04);
+float sl=K.y*.35+.04;
+for(int i=0;i<4;i++){float fi=float(i);
+vec2 p=vec2(q.x+q.y*sl,q.y);
+float cols=16.+fi*20.;
+float x=p.x*cols,id=floor(x),fx=fract(x);
+float h=hash(vec2(id,fi*3.7));
+float yy=p.y*(.55+fi*.2)+t*(1.1+h*.9)*(.7+fi*.45)*.45+h*9.;
+float cell=floor(yy),y=fract(yy);
+float h2=hash(vec2(id*1.3+cell*7.1,fi+h*5.));
+float show=step(1.-.3*K.x*(1.+.12*fi),h2);
+float xc=.5+(h2-.5)*.4;
+float line=smoothstep(.05,0.,abs(fx-xc));
+float trail=exp(-y*6.5/K.w)*smoothstep(0.,.02,y);
+float ra=line*trail*show;
+col+=mix(c1,c3,.55)*ra*(.3+.22*fi)*(1.+a*.8);}
+return col;}` },
+    clouds: { label: "Clouds", opts: [["cover","Cloud cover",0.3,1.8,1],["wind","Wind speed",0,4,1],["sun","Sun glow",0,3,1],["size","Cloud size",0.5,2.5,1]], src: `vec3 scene(vec2 uv){
+vec2 par=(m-.5)*.18;
+vec3 col=mix(vec3(.004,.005,.015),mix(c1,c2,.5)*.3,smoothstep(.5,-.45,uv.y));
+vec2 sp=vec2(.35,-.3)+par*.5;
+float sd=length(uv-sp);
+col+=c2*exp(-sd*3.2)*.5*K.z*(1.+a*.4)+c3*exp(-sd*sd*60.)*.55*K.z;
+vec2 ld=normalize(sp-uv+1e-3);
+for(int i=0;i<3;i++){float fi=float(i);
+vec2 p=(uv+par*(1.+fi))*((1.05+fi*.85)/K.w)+vec2(t*.018*K.y*(1.+fi*.7),fi*5.3);
+float wr=fbm(p*.7+7.);
+float d=fbm(p+.6*wr),d2=fbm(p+ld*.09+.6*wr);
+float thr=.56-.2*(K.x-1.)+fi*.012;
+float dens=smoothstep(thr,thr+.2,d);
+float lit=clamp(.5+(d-d2)*11.,0.,1.);
+vec3 cc=mix(c1*.05+vec3(.004),mix(c2,c3,.55)*.95,lit*lit*(3.-2.*lit));
+cc+=c3*exp(-sd*2.)*.25*K.z*lit;
+float rim=smoothstep(0.,.35,dens)*(1.-smoothstep(.35,.8,dens));
+col=mix(col,cc+c3*rim*lit*.4*K.z,dens*(.9-fi*.12));}
+return col;}` },
     void: { label: "Void (off)", opts: [["glow","Glow",0,4,1],["size","Glow size",0.3,3,1],["fog","Fog",0,5,1]], src: `vec3 scene(vec2 uv){
 float d=length(uv-(m-.5)*vec2(r.x/r.y,1.));
 return vec3(.004)+c1*(.05+.12*a)*K.x*exp(-d*d*5./(K.y*K.y))+c2*.03*K.z*fbm(uv*2.+t*.05);}` },
@@ -1167,8 +1207,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       const v = live ? freq[bin] / 255
         : sc && playing ? 0.18 + 0.3 * Math.abs(Math.sin(now / 260 + i * 1.3) * Math.sin(now / 410 + i * 0.7))
         : 0.06 + 0.05 * Math.sin(now / 500 + i * 0.6);
-      const h = Math.max(2, v * H);
-      vc.fillRect(i * bw + 1.5, H - h, bw - 3, h);
+      const h = Math.max(3, v * H); // total height; half goes above the middle, half below
+      vc.fillRect(i * bw + 1.5, (H - h) / 2, bw - 3, h);
     }
     // react to hits, not sustained bass: compare the bass against its own slow average
     const bass = live ? (freq[0] + freq[1]) / 510 : 0;
@@ -1210,8 +1250,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     accent.forEach((c, i) => root.style.setProperty(`--c${i + 1}`, c));
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><g stroke='${accent[0]}' stroke-width='2'><path d='M12 1v7M12 16v7M1 12h7M16 12h7'/></g><circle cx='12' cy='12' r='1.5' fill='#fff'/></svg>`;
     root.style.setProperty("--cursor", `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, crosshair`);
-    grad = vc.createLinearGradient(0, viz.height, 0, 0);
-    grad.addColorStop(0, accent[0]); grad.addColorStop(1, accent[2]);
+    grad = vc.createLinearGradient(0, 0, 0, viz.height); // bright at the tips, main colour at the middle
+    grad.addColorStop(0, accent[2]); grad.addColorStop(0.5, accent[0]); grad.addColorStop(1, accent[2]);
     bg.colors();
   }
   function applyAll() {
@@ -1758,6 +1798,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     web: `linear-gradient(35deg,transparent 48%,var(--c1) 49% 51%,transparent 52%),linear-gradient(-55deg,transparent 48%,var(--c1) 49% 51%,transparent 52%),radial-gradient(circle,var(--c3) 0 2px,transparent 3px),${dark}`,
     caustics: `radial-gradient(circle at 30% 30%,transparent 30%,var(--c1) 34%,transparent 38%),radial-gradient(circle at 70% 60%,transparent 34%,var(--c1) 38%,transparent 42%),color-mix(in srgb,var(--c1) 12%,${dark})`,
     galaxy: `radial-gradient(circle,var(--c3) 0 6%,var(--c1) 18%,transparent 62%),#05050c`,
+    rain: `repeating-linear-gradient(105deg,transparent 0 6px,var(--c1) 6px 7px),linear-gradient(${dark},color-mix(in srgb,var(--c1) 16%,${dark}))`,
+    clouds: `radial-gradient(ellipse at 30% 62%,var(--c3) 0 6%,transparent 32%),radial-gradient(ellipse at 70% 45%,color-mix(in srgb,var(--c2) 60%,transparent),transparent 45%),linear-gradient(180deg,${dark},color-mix(in srgb,var(--c1) 30%,${dark}))`,
     eclipse: `radial-gradient(circle,#000 0 26%,var(--c3) 29%,var(--c1) 36%,transparent 68%),${dark}`,
     void: `radial-gradient(circle,color-mix(in srgb,var(--c1) 35%,transparent),transparent 70%),${dark}`,
   };
