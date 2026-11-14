@@ -1501,8 +1501,6 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     try { people = (await (await fetch("/api/directory")).json()).people || []; } catch {}
     const real = people.slice().sort(() => Math.random() - 0.5).slice(0, 3);
     if (!real.length) return;
-    const picks = real.slice();
-    while (picks.length < 3) picks.push(real[picks.length % real.length]); // fewer than three pages: repeat them
     const side = el("div", "join-side"), track = el("div", "demo-track");
     side.append(track, el("div", "demo-cap", "Pages made here · click one to look around"));
     box.prepend(side);
@@ -1515,30 +1513,35 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       if (extra) f.className = extra;
       return f;
     };
-    const FW = 1120, FH = 630, GAP = 26; // each example is a 16:9 window onto the page
-    let hover = false, zoomed = false, off = 0, w = 320, h = 270, pitch = 330;
+    const FW = 1120, FH = 630, GAP = 10; // each example is a 16:9 window onto the page
+    const sizeFor = (W, V) => { const fit = Math.round(((V / 2 - GAP) * FW) / FH); const w = Math.max(260, Math.min(W - 40, Math.max(520, fit))); return { w, h: Math.round((w * FH) / FW) }; };
+    // as many examples as it takes for the column to stay full with only a small gap between them (repeating pages if need be)
+    const count = Math.max(3, Math.ceil(side.clientHeight / (sizeFor(side.clientWidth, side.clientHeight).h + GAP)) + 1);
+    const picks = Array.from({ length: count }, (_, i) => real[i % real.length]);
+    let hover = false, speed = 1, zoomed = false, off = 0, w = 320, h = 270, pitch = 330;
     const items = picks.map((p) => {
       const d = el("div", "demo"); d.tabIndex = 0; d.setAttribute("role", "button"); d.setAttribute("aria-label", `Look around @${p.username}'s page`);
       d.append(frame(p, "demo-frame"), el("span", "demo-label", `@${p.username}`));
       d.addEventListener("click", () => zoom(p, d));
+      d.addEventListener("pointerenter", () => (hover = true)); d.addEventListener("pointerleave", () => (hover = false)); // the scroll only pauses over an example
       d.addEventListener("keydown", (e) => { if (e.key === "Enter") zoom(p, d); });
       track.append(d);
       return d;
     });
     const layout = () => {
       const V = side.clientHeight, W = side.clientWidth;
-      w = Math.max(260, Math.min(520, W - 90)); h = Math.round((w * FH) / FW);
-      pitch = Math.max(h + GAP, Math.ceil(V / 2) + 14); // keeps the wrap-around out of sight
+      ({ w, h } = sizeFor(W, V));
+      pitch = Math.max(h + GAP, Math.ceil(V / (items.length - 1)) + 2); // keeps the wrap-around out of sight // keeps the wrap-around out of sight
       items.forEach((d) => { d.style.width = `${w}px`; d.style.height = `${h}px`; d.firstChild.style.transform = `scale(${w / FW})`; });
     };
     layout(); addEventListener("resize", layout);
-    side.addEventListener("pointerenter", () => (hover = true)); side.addEventListener("pointerleave", () => (hover = false));
     let last = performance.now();
     const tick = (now) => {
       if (!box.isConnected) return;
       const dt = Math.min(64, now - last); last = now;
       const L = items.length * pitch;
-      if (!hover && !zoomed && !reduced) off = (off + dt * 0.03) % L;
+      speed += ((hover || zoomed || reduced ? 0 : 1) - speed) * Math.min(1, dt / 160); // eases to a stop and back
+      off = (off + dt * 0.03 * speed) % L;
       // Items are only moved with transforms, never re-inserted, so the frames never reload.
       items.forEach((d, i) => { const y = ((((i * pitch - off) % L) + L) % L) - pitch; d.style.transform = `translate(-50%, ${y.toFixed(1)}px)`; });
       requestAnimationFrame(tick);
@@ -1570,7 +1573,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       let closing = false;
       const close = () => {
         if (closing) return; closing = true;
-        z.classList.remove("on"); dim.classList.remove("on");
+        z.classList.remove("on"); z.classList.add("out"); dim.classList.remove("on");
         toItem(); card.style.transform = "";
         removeEventListener("keydown", esc);
         setTimeout(() => { z.remove(); dim.remove(); zoomed = false; }, 520);

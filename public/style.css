@@ -750,7 +750,7 @@ body.playing #mini-btn .on { display: block; }
 .join { position: fixed; inset: 0; z-index: 18; display: flex; background: rgba(0, 0, 0, .5); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 /* the invitation sits above the zoomed example and can slide onto its edge, but never blocks clicks around it */
 .join-main { flex: 1 1 520px; min-width: 0; display: grid; place-items: center; padding: 20px; position: relative; z-index: 6; pointer-events: none; }
-.join-side ~ .join-main { flex: 0 0 min(540px, 44vw); }
+.join-side ~ .join-main { flex: 0 0 min(480px, 40vw); }
 .join-main .join-card { pointer-events: auto; transition: transform .5s cubic-bezier(.2, .8, .2, 1); }
 .join-card {
   width: min(430px, 100%); padding: 26px 24px 22px; text-align: center; position: relative;
@@ -794,9 +794,13 @@ body.playing #mini-btn .on { display: block; }
 .demo-dim.on { opacity: 1; }
 .demo-zoom {
   position: absolute; left: 12.5%; top: 12.5%; width: 75%; height: 75%; z-index: 5; overflow: hidden; background: #050505;
-  transform-origin: 0 0; transition: transform .5s cubic-bezier(.2, .8, .2, 1);
+  transform-origin: 0 0; opacity: 0; transition: transform .5s cubic-bezier(.2, .8, .2, 1), opacity .22s ease;
   border: 1px solid var(--c1); box-shadow: 0 0 90px -24px var(--c1), 0 40px 110px -20px #000;
 }
+.demo-zoom.on { opacity: 1; }
+.demo-zoom.out { opacity: 0; transition: transform .5s cubic-bezier(.2, .8, .2, 1), opacity .3s ease .2s; } /* the window melts into the example it came from */
+.demo-back, .demo-note { transition: opacity .15s ease; }
+.demo-zoom:not(.on) .demo-back, .demo-zoom:not(.on) .demo-note { opacity: 0; }
 .demo-big { width: 100%; height: 100%; border: 0; display: block; }
 .demo-back { position: absolute; top: 14px; left: 14px; z-index: 4; background: rgba(0, 0, 0, .75); }
 .demo-note { position: absolute; bottom: 12px; left: 50%; translate: -50% 0; z-index: 4; padding: 4px 10px; font-size: 10.5px; letter-spacing: .06em; color: var(--dim); background: rgba(0, 0, 0, .7); white-space: nowrap; pointer-events: none; }
