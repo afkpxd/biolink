@@ -2065,7 +2065,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   }).catch(() => {});
   async function logout() {
     try { await api("/api/logout", "POST"); } catch {}
-    me = { user: null }; setups = []; setupsLoaded = false; news.loaded = false; news.seen = {};
+    me = { user: null }; setups = []; setupsLoaded = false; news.loaded = false; news.seen = {}; news.items = new Set();
     drawMe();
     panel.hidden = true;
   }
@@ -2389,23 +2389,40 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     "Discord activity": "style.act", "Cursor": "style.cursor", "Intro": "style.intro", "Entrance": "style.entrance" };
   const PICK_SECTION = { card: "style.card", border: "style.card", name: "style.name", links: "style.buttons", socials: "style.buttons", cursor: "style.cursor",
     enter: "style.entrance", intro: "style.intro", act: "style.act", particles: "bg" };
-  const news = { seen: {}, base: {}, loaded: false, folds: {}, tabs: {}, bar: null, putTimer: 0 };
-  const newsStart = () => (me.admin ? "2026-11-14T16:05:00Z" : "2026-11-14T06:00:00Z");
+  const news = { seen: {}, items: new Set(), base: {}, loaded: false, folds: {}, tabs: {}, bar: null, putTimer: 0 };
+  // Where "new" starts for this person: the fixed starting point, or the last time they pressed "Clear all new".
+  const newsStart = () => { const b = me.admin ? "2026-11-14T16:05:00Z" : "2026-11-14T06:00:00Z", a = news.seen.all; return a && a > b ? a : b; };
   const newsSections = [...new Set(NEWS.map((e) => e[0]))];
   const newsTab = (sec) => (sec.startsWith("style.") ? "style" : sec);
-  // Is this item new against a given record of when sections were last opened?
-  const newIn = (seen, sec, key) => NEWS.some(([s, t, keys]) => s === sec && keys.includes(key) && t > (seen[sec] || newsStart()));
-  const isNewItem = (sec, key) => newIn(news.base, sec, key);      // for the marks inside the panel: steady while it is open
-  const liveNew = (sec) => NEWS.some(([s, t]) => s === sec && t > (news.seen[sec] || newsStart())); // for the "!" and tab dots: clears once opened
-  const anyMarks = () => newsSections.some((sec) => NEWS.some(([s, t]) => s === sec && t > (news.base[sec] || newsStart())));
+  // An item stays marked new until the person uses it (or presses Clear all new), however many times they come back.
+  const isNewItem = (sec, key) => NEWS.some(([s, t, keys]) => s === sec && t > newsStart() && keys.includes(key)) && !news.items.has(`${sec}|${key}`);
+  // The "!" on a section and the dot on a tab clear as soon as the section has been opened.
+  const liveNew = (sec) => NEWS.some(([s, t, keys]) => s === sec && t > (news.seen[sec] || newsStart()) && keys.some((k) => !news.items.has(`${s}|${k}`)));
+  const anyMarks = () => NEWS.some(([sec, t, keys]) => t > newsStart() && keys.some((k) => !news.items.has(`${sec}|${k}`)));
   const newTag = () => el("em", "new-tag", "NEW");
-  const tagItem = (node, sec, key) => { if (isNewItem(sec, key)) { node.classList.add("is-new"); node.append(newTag()); } return node; };
-  const tagFeat = (node, sec, key) => { if (isNewItem(sec, key) && node.firstChild) node.firstChild.append(" ", newTag()); return node; };
+  // Using a tagged item (or anything inside a tagged section) is how somebody finds it, so its tag goes away and stays away.
+  const dismissNew = (sec, key, tag, node) => {
+    news.items.add(`${sec}|${key}`); putSeen();
+    if (tag) tag.remove(); if (node) node.classList.remove("is-new");
+    refreshMarks();
+  };
+  const tagItem = (node, sec, key) => {
+    if (!isNewItem(sec, key)) return node;
+    const tag = newTag(); node.classList.add("is-new"); node.append(tag);
+    node.addEventListener("click", () => dismissNew(sec, key, tag, node), { once: true });
+    return node;
+  };
+  const tagFeat = (node, sec, key) => {
+    if (!isNewItem(sec, key) || !node.firstChild) return node;
+    const tag = newTag(); node.firstChild.append(" ", tag);
+    node.addEventListener("click", () => dismissNew(sec, key, tag), { once: true });
+    return node;
+  };
   async function loadSeen() {
-    try { const r = await fetch("/api/seen"); const d = await r.json().catch(() => ({})); news.seen = r.ok && d.seen && typeof d.seen === "object" ? d.seen : {}; } catch { news.seen = {}; }
+    try { const r = await fetch("/api/seen"); const d = await r.json().catch(() => ({})); news.seen = r.ok && d.seen && typeof d.seen === "object" ? d.seen : {}; news.items = new Set(r.ok && Array.isArray(d.items) ? d.items : []); } catch { news.seen = {}; news.items = new Set(); }
     news.loaded = true;
   }
-  const putSeen = () => { clearTimeout(news.putTimer); news.putTimer = setTimeout(() => api("/api/seen", "PUT", { seen: news.seen }).catch(() => {}), 500); };
+  const putSeen = () => { clearTimeout(news.putTimer); news.putTimer = setTimeout(() => api("/api/seen", "PUT", { seen: news.seen, items: [...news.items].slice(-500) }).catch(() => {}), 500); };
   function refreshMarks() {
     Object.entries(news.folds).forEach(([id, d]) => { const m = d.querySelector(":scope > summary .fold-new"); if (m) m.hidden = !liveNew(id); });
     Object.entries(news.tabs).forEach(([id, t]) => t.classList.toggle("has-new", newsSections.some((sec) => newsTab(sec) === id && liveNew(sec))));
@@ -2419,7 +2436,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   function clearAllNew() {
     const now = new Date().toISOString();
     newsSections.forEach((sec) => (news.seen[sec] = now));
-    news.base = { ...news.seen }; putSeen();
+    news.seen.all = now; news.items = new Set(); putSeen();
   }
   const tiles = (opts, get, set, tag) => {
     const box = el("div", "tiles");
@@ -2446,7 +2463,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const sec = FOLD_ID[title];
     if (sec) {
       news.folds[sec] = d;
-      if (isNewItem(sec, "*")) sum.append(" ", newTag());
+      if (isNewItem(sec, "*")) { const tag = newTag(); sum.append(" ", tag); sum.addEventListener("click", () => dismissNew(sec, "*", tag), { once: true }); }
       const bang = el("span", "fold-new", "!"); bang.title = "Something new in here"; bang.hidden = !liveNew(sec);
       sum.append(bang);
       d.addEventListener("toggle", () => { if (d.open) markSeen(sec); });

@@ -776,13 +776,18 @@ async function api(request, env, ctx, url) {
     const fail = signedIn();
     if (fail) return fail;
     const key = `seen:${me.user}`;
-    if (method === "GET") return json({ seen: (await env.KV.get(key, "json")) || {} });
+    // stored as { s: {section: time}, i: ["section|item", …] } (older records are just the first part)
+    if (method === "GET") {
+      const doc = (await env.KV.get(key, "json")) || {};
+      return json(doc.s && typeof doc.s === "object" ? { seen: doc.s, items: Array.isArray(doc.i) ? doc.i : [] } : { seen: doc, items: [] });
+    }
     if (method === "PUT") {
-      const b = await body(4000);
+      const b = await body(30_000);
       if (b.bad || b.tooBig || !b.value || typeof b.value.seen !== "object" || !b.value.seen) return json({ error: "Invalid." }, 400);
-      const clean = {};
-      for (const [k, v] of Object.entries(b.value.seen).slice(0, 60)) if (/^[a-z.]{1,30}$/.test(k) && typeof v === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(v)) clean[k] = v;
-      await env.KV.put(key, JSON.stringify(clean));
+      const s = {};
+      for (const [k, v] of Object.entries(b.value.seen).slice(0, 60)) if (/^[a-z.]{1,30}$/.test(k) && typeof v === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(v)) s[k] = v;
+      const i = (Array.isArray(b.value.items) ? b.value.items : []).filter((x) => typeof x === "string" && /^[a-z.]{1,30}\|[\w :+*.-]{1,60}$/i.test(x)).slice(0, 500);
+      await env.KV.put(key, JSON.stringify({ s, i }));
       return json({ ok: true });
     }
     return json({ error: "Method not allowed." }, 405);
