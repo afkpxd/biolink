@@ -1196,19 +1196,36 @@ body[data-react="all"] { --r-scale: .045; --r-glow: 130px; --r-lift: 9px; --r-bo
 .live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #ff3b3b; box-shadow: 0 0 10px #ff3b3b; animation: pulse 1.4s ease-in-out infinite; vertical-align: 1px; }
 .act-live { border-left-color: #ff3b3b; box-shadow: 0 20px 50px -20px #000, 0 0 30px -14px #ff3b3b; }
 
-/* ── swipe the card right: lyrics take the page ── */
+/* ── swipe the card right: lyrics take the page ──
+   One number, --lyric-p (0 = card in the middle, 1 = card at the right edge), drives the card, the lyrics' room, and their size,
+   so everything moves together, follows a drag, and can be interrupted at any point. */
+@property --lyric-p { syntax: "<number>"; inherits: true; initial-value: 0; }
+:root { transition: --lyric-p .7s cubic-bezier(.22, .8, .24, 1); }
+:root.dragging-card { transition: none; }
 .card-wrap { touch-action: pan-y; }
-body.entered .card-wrap { translate: var(--card-x, 0px) 0; transition: transform .05s linear, opacity .3s ease .05s, translate .65s cubic-bezier(.2, .8, .2, 1); }
 body.dragging-card { user-select: none; -webkit-user-select: none; }
-body.dragging-card .card-wrap { transition: transform .05s linear, opacity .3s ease .05s; }
-#lyrics { transition: opacity .7s ease .35s, right .65s cubic-bezier(.2, .8, .2, 1); }
-body.lyric-focus #lyrics { right: 500px; } /* the card's width, a margin and a gap */
-body.lyric-focus .ly-line { max-width: 20em; font-size: clamp(44px, 5.6vw, 96px); }
-body.lyric-focus #activity { opacity: 0 !important; pointer-events: none; }
-#card-back {
-  position: absolute; left: -38px; top: 50%; translate: 0 -50%; z-index: 4; width: 28px; height: 56px; display: none; place-items: center;
-  font-size: 14px; color: var(--c1t, var(--c1)); background: rgba(0, 0, 0, .55); border: 1px solid var(--line); transition: border-color .15s, background .15s;
+@media (min-width: 1041px) {
+  body.entered .card-wrap { translate: calc((50vw - 246px) * var(--lyric-p)) 0; }
+  #lyrics { right: calc(50% + 230px + (270px - 50%) * var(--lyric-p)); }
+  .ly-line {
+    max-width: calc(12em + 8em * var(--lyric-p));
+    font-size: calc(clamp(28px, 3.5vw, 56px) + (clamp(44px, 5.6vw, 96px) - clamp(28px, 3.5vw, 56px)) * var(--lyric-p));
+  }
 }
-#card-back:hover, #card-back:focus-visible { border-color: var(--c1); background: color-mix(in srgb, var(--c1) 22%, rgba(0, 0, 0, .55)); outline: 0; }
-body.lyric-focus #card-back { display: grid; }
+body.lyric-focus #activity { opacity: 0 !important; pointer-events: none; }
+/* the way back: a round glass button on the card's left edge */
+#card-back {
+  position: absolute; left: -58px; top: 50%; z-index: 4; width: 42px; height: 42px; display: grid; place-items: center; padding: 0;
+  translate: 14px -50%; opacity: 0; pointer-events: none; border-radius: 50%; color: var(--c1t, var(--c1));
+  background: color-mix(in srgb, var(--c1) 12%, rgba(8, 8, 10, .6)); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  border: 1px solid color-mix(in srgb, var(--c1) 55%, transparent);
+  box-shadow: 0 8px 24px -8px #000, 0 0 18px -6px var(--c1);
+  transition: opacity .35s ease, translate .5s cubic-bezier(.2, .8, .2, 1), background .2s, border-color .2s, box-shadow .2s, color .2s;
+}
+#card-back svg { display: block; transition: transform .25s cubic-bezier(.2, .9, .3, 1.4); }
+body.lyric-focus #card-back { opacity: 1; pointer-events: auto; translate: 0 -50%; transition-delay: .25s, .25s, 0s, 0s, 0s, 0s; }
+#card-back:hover, #card-back:focus-visible { background: var(--c1); border-color: var(--c1); color: var(--on-c1, #000); box-shadow: 0 8px 24px -8px #000, 0 0 26px -2px var(--c1); outline: 0; }
+#card-back:hover svg, #card-back:focus-visible svg { transform: translateX(-3px); }
+#card-back:active { scale: .93; }
 .embed #card-back, .joining #card-back { display: none !important; }
+@media (max-width: 1040px) { #card-back { display: none !important; } }

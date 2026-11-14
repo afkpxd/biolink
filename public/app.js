@@ -1241,10 +1241,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (on && (EMBED || JOIN || !wideEnough() || $("lyrics").hidden)) on = false; // no lyrics, or no room: nothing to focus on
     lyricFocus = on;
     document.body.classList.toggle("lyric-focus", on);
-    root.style.setProperty("--card-x", on ? `${cardShift()}px` : "0px");
+    root.style.setProperty("--lyric-p", on ? "1" : "0"); // the page eases there on its own
   }
   setInterval(() => { if (lyricFocus && ($("lyrics").hidden || !wideEnough())) setLyricFocus(false); }, 400);
-  addEventListener("resize", () => { if (lyricFocus) root.style.setProperty("--card-x", `${cardShift()}px`); });
   tilt.addEventListener("pointerdown", (e) => {
     if (EMBED || JOIN || e.button > 0 || !wideEnough() || $("lyrics").hidden || e.target.closest("a, button, input, textarea, select, canvas, #play")) return;
     sw = { id: e.pointerId, x: e.clientX, y: e.clientY, drag: false, dx: 0 };
@@ -1253,15 +1252,15 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (!sw || e.pointerId !== sw.id) return;
     const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
     if (!sw.drag) {
-      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) { sw.drag = true; document.body.classList.add("dragging-card"); if (getSelection) getSelection().removeAllRanges(); }
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) { sw.drag = true; document.body.classList.add("dragging-card"); root.classList.add("dragging-card"); if (getSelection) getSelection().removeAllRanges(); }
       else if (Math.abs(dy) > 16) { sw = null; return; } // mostly vertical: a scroll, not a swipe
     }
-    if (sw.drag) { sw.dx = dx; root.style.setProperty("--card-x", `${Math.min(cardShift(), Math.max(0, (lyricFocus ? cardShift() : 0) + dx))}px`); }
+    if (sw.drag) { sw.dx = dx; root.style.setProperty("--lyric-p", String(Math.min(1, Math.max(0, (lyricFocus ? 1 : 0) + dx / Math.max(1, cardShift()))))); } // the card and the lyrics follow the finger
   });
   const endSwipe = (e) => {
     if (!sw || (e && e.pointerId !== sw.id)) return;
     const s = sw; sw = null;
-    document.body.classList.remove("dragging-card");
+    document.body.classList.remove("dragging-card"); root.classList.remove("dragging-card");
     if (!s.drag) return;
     setLyricFocus(s.dx > 70 ? true : s.dx < -70 ? false : lyricFocus); // a short drag snaps back
   };
