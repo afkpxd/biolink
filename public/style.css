@@ -750,3 +750,29 @@ body.playing #mini-btn .on { display: block; }
   *, *::before, *::after { animation: none !important; }
   .card-wrap { transform: none !important; }
 }
+
+/* invite page and welcome guide */
+.joining #dock, .joining #me { display: none !important; }
+.join { position: fixed; inset: 0; z-index: 18; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, .5); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.join-card {
+  width: min(430px, 100%); padding: 26px 24px 22px; text-align: center; position: relative;
+  background: rgba(7, 7, 9, .94); border: 1px solid var(--c1); box-shadow: 0 0 60px -18px var(--c1), 0 40px 90px -20px #000; animation: fadeup .3s ease;
+}
+.join-card h2 { font-size: 18px; font-weight: 800; letter-spacing: .02em; margin-bottom: 8px; font-family: var(--display); }
+.join-form { display: grid; gap: 12px; }
+.join-card .muted { font-size: 12px; }
+.join-card input[type="text"], .join-card input[type="password"] {
+  width: 100%; padding: 11px 12px; font: inherit; color: var(--text); text-align: center;
+  background: rgba(255, 255, 255, .05); border: 1px solid var(--line); border-radius: 0; transition: border-color .12s, box-shadow .12s;
+}
+.join-card input:focus { outline: 0; border-color: var(--c1); box-shadow: 0 0 18px -8px var(--c1); }
+.join-card .status-line { margin: 0; text-align: center; }
+.url-preview { color: var(--c1); font-weight: 800; letter-spacing: .04em; overflow-wrap: anywhere; }
+.steps { display: flex; justify-content: center; gap: 8px; margin: 2px 0 6px; }
+#panel .steps { padding: 10px 16px 0; justify-content: flex-start; }
+.steps span { width: 24px; height: 24px; display: grid; place-items: center; font-size: 10.5px; font-weight: 800; border: 1px solid var(--line); color: var(--dim); }
+.steps span.on { border-color: var(--c1); color: #000; background: var(--c1); box-shadow: 0 0 14px -2px var(--c1); }
+.steps span.done { border-color: color-mix(in srgb, var(--c1) 60%, transparent); color: var(--c1); }
+.wiz-title { font-size: 14px; font-weight: 800; letter-spacing: .02em; text-transform: none; color: var(--text); }
+.sel { width: 100%; padding: 9px 10px; font: inherit; color: var(--text); background: rgba(255, 255, 255, .05); border: 1px solid var(--line); border-radius: 0; }
+.sel option { background: #111; }

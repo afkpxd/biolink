@@ -6,6 +6,7 @@
 //
 // KV keys:  user:<name>      account (password hash, flags)
 //           session:<token>  a login, expires after 30 days
+//           invite:<token>   a one-use invite link (the token is the secret in the link)
 //           config:<name>    that user's page settings        (admin: plain "config")
 //           setups:<name>    that user's saved setups         (admin: plain "setups")
 //           views:<name>     that page's view count           (admin: plain "views")
@@ -15,7 +16,8 @@ const MAX_SETUPS_BYTES = 4_000_000;
 const SESSION_SECONDS = 30 * 24 * 3600;
 const NAME = /^[a-z0-9_]{2,20}$/;
 const RESERVED = new Set(["api", "admin", "login", "logout", "settings", "index", "app", "style", "config", "avatar",
-  "assets", "static", "public", "favicon", "robots", "user", "users", "null", "undefined"]);
+  "assets", "static", "public", "favicon", "robots", "user", "users", "null", "undefined", "join", "invite", "invites"]);
+const INVITE = /^[a-f0-9]{40}$/;
 // Uploaded files, kept in KV under "<kind>:<version>" (KV values cap at 25 MB).
 const BLOBS = {
   track: { type: "audio/", max: 20 * 1024 * 1024, wrong: "That is not an audio file.", big: "Song is too large (limit 20 MB)." },
@@ -33,6 +35,8 @@ export default {
       try { return await api(request, env, ctx, url); }
       catch (e) { console.error(e); return json({ error: "Something went wrong on the server." }, 500); }
     }
+    const jm = /^\/join\/([a-f0-9]{40})\/?$/.exec(url.pathname);
+    if (jm && (request.method === "GET" || request.method === "HEAD")) return serveJoin(request, env, url);
     // /<username> shows that user's page: the same page files, which then load that user's settings.
     const seg = url.pathname.slice(1).replace(/\/$/, "").toLowerCase();
     if ((request.method === "GET" || request.method === "HEAD") && env.KV) {
@@ -77,6 +81,33 @@ async function servePage(request, env, url, user) {
   const headers = new Headers(out.headers);
   headers.delete("etag"); headers.set("cache-control", "no-cache");
   return new Response(out.body, { status: out.status, headers });
+}
+
+// The invite page: the normal page files, told not to be indexed or previewed (the link is a secret).
+async function serveJoin(request, env, url) {
+  const res = await env.ASSETS.fetch(new Request(new URL("/", url), { method: request.method }));
+  if (!(res.headers.get("content-type") || "").includes("text/html")) return res;
+  const drop = { element(e) { e.remove(); } };
+  const out = new HTMLRewriter()
+    .on("title", { element(e) { e.setInnerContent("You're invited"); } })
+    .on('meta[property="og:title"]', { element(e) { e.setAttribute("content", `You're invited to ${url.host}`); } })
+    .on('meta[name="description"], meta[property="og:description"], meta[property="og:image"], meta[property="og:image:width"], meta[property="og:image:height"], meta[name="twitter:image"], meta[property="og:url"]', drop)
+    .on('meta[name="twitter:card"]', { element(e) { e.setAttribute("content", "summary"); } })
+    .on("head", { element(e) { e.append('<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">', { html: true }); } })
+    .transform(res);
+  const headers = new Headers(out.headers);
+  headers.delete("etag"); headers.set("cache-control", "no-store");
+  return new Response(out.body, { status: out.status, headers });
+}
+
+// Makes an account: reserves the next UID and writes the user and their starting page.
+async function createUser(env, name, password, mustChange) {
+  const uid = (parseInt((await env.KV.get("uidseq")) || "1", 10) || 1) + 1; // the admin is 1
+  await env.KV.put("uidseq", String(uid));
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  await env.KV.put(`user:${name}`, JSON.stringify({ name, uid, salt, hash: await hashPassword(password, salt), mustChange, sv: 1, created: Date.now() }));
+  await env.KV.put(`config:${name}`, JSON.stringify({ username: name, displayName: name, uid: String(uid) }));
+  return uid;
 }
 
 async function api(request, env, ctx, url) {
@@ -160,6 +191,65 @@ async function api(request, env, ctx, url) {
     return json({ ok: true });
   }
 
+  // ── invites ───────────────────────────────────────────────
+  if (path === "invite" && read) {
+    const t = String(url.searchParams.get("t") || "");
+    const inv = INVITE.test(t) ? await env.KV.get(`invite:${t}`, "json") : null;
+    if (!inv || inv.usedBy || inv.exp < Date.now()) {
+      await new Promise((r) => setTimeout(r, 400));
+      return json({ valid: false, reason: !inv ? "unknown" : inv.usedBy ? "used" : "expired" }, 404);
+    }
+    return json({ valid: true, note: inv.note || "", host: url.host });
+  }
+  if (path === "join" && method === "POST") {
+    const b = (await body(2000)).value || {};
+    const t = String(b.token || ""), name = String(b.name || "").trim().toLowerCase().replace(/^@/, ""), password = String(b.password || "");
+    const inv = INVITE.test(t) ? await env.KV.get(`invite:${t}`, "json") : null;
+    if (!inv || inv.usedBy || inv.exp < Date.now()) {
+      await new Promise((r) => setTimeout(r, 600)); // slow down guessing
+      return json({ error: "This invite link has already been used or has expired." }, 410);
+    }
+    if (!NAME.test(name)) return json({ error: "Usernames are 2–20 characters: letters, numbers or _." }, 400);
+    if (RESERVED.has(name) || name === admin || (await env.KV.get(`user:${name}`))) return json({ error: "That username is taken. Try another." }, 409);
+    if (password.length < 8 || password.length > 200) return json({ error: "Use at least 8 characters for the password." }, 400);
+    // Burn the invite before anything else, so a repeat or parallel use finds it spent.
+    inv.usedBy = name; inv.usedAt = Date.now();
+    await env.KV.put(`invite:${t}`, JSON.stringify(inv), { expirationTtl: 90 * 86400 });
+    const check = await env.KV.get(`invite:${t}`, "json");
+    if (!check || check.usedBy !== name) return json({ error: "This invite link has already been used." }, 410);
+    await createUser(env, name, password, false);
+    const rec = await env.KV.get(`user:${name}`, "json");
+    const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+    await env.KV.put(`session:${token}`, JSON.stringify({ user: name, sv: rec.sv }), { expirationTtl: SESSION_SECONDS });
+    const out = json({ ok: true, user: name });
+    out.headers.set("set-cookie", `sid=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_SECONDS}`);
+    return out;
+  }
+  if (path === "invites") {
+    if (!me || !me.admin) return json({ error: "Only the admin can manage invites." }, 403);
+    if (method === "GET") {
+      const { keys } = await env.KV.list({ prefix: "invite:" });
+      const list = (await Promise.all(keys.map(async (k) => ({ token: k.name.slice(7), ...(await env.KV.get(k.name, "json")) }))))
+        .filter((i) => i.created).sort((a, b) => b.created - a.created).slice(0, 40);
+      return json({ host: url.host, invites: list });
+    }
+    if (method === "POST") {
+      const b = (await body(2000)).value || {};
+      const days = [1, 7, 30].includes(Number(b.days)) ? Number(b.days) : 7;
+      const token = hex(crypto.getRandomValues(new Uint8Array(20)));
+      const inv = { created: Date.now(), exp: Date.now() + days * 86400_000, note: String(b.note || "").slice(0, 60), usedBy: null };
+      await env.KV.put(`invite:${token}`, JSON.stringify(inv), { expirationTtl: days * 86400 + 90 * 86400 });
+      return json({ token, ...inv, host: url.host });
+    }
+    if (method === "DELETE") {
+      const t = String(url.searchParams.get("token") || "");
+      if (!INVITE.test(t)) return json({ error: "No such invite." }, 404);
+      await env.KV.delete(`invite:${t}`);
+      return json({ ok: true });
+    }
+    return json({ error: "Method not allowed." }, 405);
+  }
+
   // ── admin: manage users ───────────────────────────────────
   if (path === "users" || path === "users/reset") {
     if (!me || !me.admin) return json({ error: "Only the admin can manage users." }, 403);
@@ -175,11 +265,8 @@ async function api(request, env, ctx, url) {
       if (!NAME.test(name)) return json({ error: "Usernames are 2–20 characters: letters, numbers or _." }, 400);
       if (RESERVED.has(name) || name === admin) return json({ error: "That name is reserved." }, 400);
       if (await env.KV.get(`user:${name}`)) return json({ error: "That user already exists." }, 409);
-      const uid = (parseInt((await env.KV.get("uidseq")) || "1", 10) || 1) + 1; // the admin is 1
-      await env.KV.put("uidseq", String(uid));
-      const password = tempPassword(), salt = hex(crypto.getRandomValues(new Uint8Array(16)));
-      await env.KV.put(`user:${name}`, JSON.stringify({ name, uid, salt, hash: await hashPassword(password, salt), mustChange: true, sv: 1, created: Date.now() }));
-      await env.KV.put(`config:${name}`, JSON.stringify({ username: name, displayName: name, uid: String(uid) }));
+      const password = tempPassword();
+      await createUser(env, name, password, true);
       return json({ name, password });
     }
     if (path === "users/reset" && method === "POST") {

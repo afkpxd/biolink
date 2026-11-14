@@ -36,14 +36,17 @@
   }
   // Every user has a page at /<username>; "/" is the admin's page, which config.js describes.
   // Other users start from the same look with a blank profile.
-  const PAGE = (location.pathname.split("/")[1] || "").toLowerCase();
+  // /join/<secret> is an invite link: a blank page with the sign-up steps on top.
+  const JOIN = (/^\/join\/([a-f0-9]{40})\/?$/.exec(location.pathname) || [])[1] || "";
+  if (JOIN) document.documentElement.classList.add("joining");
+  const PAGE = JOIN ? "" : (location.pathname.split("/")[1] || "").toLowerCase();
   const OWNER = String(window.PROFILE.username || "").toLowerCase();
   const Q = PAGE ? `?u=${encodeURIComponent(PAGE)}` : "";
   let pageName = PAGE || OWNER;
   let pageUid = null; // set by the server once the page's settings arrive
-  const BASE = merge(DEFAULTS, PAGE && PAGE !== OWNER
-    ? { ...window.PROFILE, username: PAGE, displayName: PAGE, avatar: "", uid: "", tagline: "", bio: [], location: "",
-      socials: [], links: [], discordId: "", music: { track: "phonk" } }
+  const BASE = merge(DEFAULTS, JOIN || (PAGE && PAGE !== OWNER)
+    ? { ...window.PROFILE, username: JOIN ? "you" : PAGE, displayName: JOIN ? "your name" : PAGE, avatar: "", uid: "", tagline: "", bio: [], location: "",
+      socials: [], links: [], discordId: "", music: { track: "phonk" }, ...(JOIN ? { show: { enter: false, presence: false } } : {}) }
     : window.PROFILE);
   let P = clone(BASE);
   let me = { user: null }; // who is logged in, filled from /api/me
@@ -295,6 +298,7 @@
   // ── view counter ──────────────────────────────────────────
   (async () => {
     try {
+      if (JOIN) return; // the invite page is nobody's page, so it counts no views
       const seen = sessionStorage.getItem(`seen:${PAGE}`);
       const r = await fetch(`/api/views${Q}`, { method: seen ? "GET" : "POST" });
       const { views } = await r.json();
@@ -1306,7 +1310,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   applyAll();
 
   // ── load saved settings, then run the splash ──────────────
-  const remote = fetch(`/api/config${Q}`).then((r) => r.json()).then((d) => {
+  const remote = (JOIN ? Promise.resolve(null) : fetch(`/api/config${Q}`)).then((r) => (r ? r.json() : null)).then((d) => {
     if (d && d.user) pageName = d.user;
     if (d && d.config && typeof d.config.uid === "string") pageUid = d.config.uid;
     if (d && d.config) { P = fromSaved(d.config); applyAll(); }
@@ -1319,7 +1323,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     // (browsers only allow sound to start during a click).
     if (P.music.track === "soundcloud") { initAudio(); loadTrack(); }
     const boot = $("boot");
-    if (!reduced && P.show.boot && P.show.enter !== false) {
+    const skipSplash = P.show.enter === false || location.hash === "#welcome";
+    if (!reduced && P.show.boot && !skipSplash) {
       for (const line of P.boot || []) {
         const row = el("div", "", `> ${line}`);
         boot.append(row);
@@ -1328,7 +1333,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         await sleep(90);
       }
     } else boot.hidden = true;
-    if (P.show.enter === false) { enterNow(false); return; } // no splash: show the page straight away
+    if (skipSplash) { enterNow(false); return; } // no splash: show the page straight away
     $("enter").classList.add("ready");
   })();
 
@@ -1348,6 +1353,69 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     addEventListener("pointerdown", start, true); addEventListener("keydown", start, true);
   }
   $("enter").addEventListener("click", (e) => enterNow(true, e.clientX, e.clientY), { once: true });
+
+  // ── invite page: three short steps, then straight into the welcome guide ──
+  async function runJoin() {
+    const box = el("div", "join"), card = el("div", "join-card");
+    box.append(card); document.body.append(box);
+    const say = (title, text, ...kids) => card.replaceChildren(el("h2", "", title), ...(text ? [el("p", "muted", text)] : []), ...kids);
+    say("One moment…", "Checking your invite.");
+    let info;
+    try {
+      const r = await fetch(`/api/invite?t=${JOIN}`);
+      info = await r.json().catch(() => ({}));
+      if (!r.ok || !info.valid) {
+        const why = info.reason === "used" ? "This invite has already been used." : info.reason === "expired" ? "This invite has expired." : "This invite link isn't valid.";
+        say("Invite unavailable", `${why} Ask for a new one.`);
+        return;
+      }
+    } catch { say("Can't reach the site", "Check your connection and reload."); return; }
+    const state = { name: "", password: "" };
+    const dots = (n) => { const d = el("div", "steps"); ["Welcome", "Username", "Password"].forEach((l, i) => d.append(el("span", i === n ? "on" : i < n ? "done" : "", `${i + 1}`))); return d; };
+    const nav = (okLabel, onNext, onBack) => {
+      const next = el("button", "btn primary", okLabel); next.type = "submit";
+      const items = [next];
+      if (onBack) { const b = el("button", "btn", "Back"); b.type = "button"; b.addEventListener("click", onBack); items.unshift(b); }
+      return pair(...items);
+    };
+    const form = (n, title, text, fields, okLabel, onNext, onBack) => {
+      const f = el("form", "join-form"), msg = el("p", "status-line");
+      f.append(dots(n), el("h2", "", title), el("p", "muted", text), ...fields, nav(okLabel, onNext, onBack), msg);
+      f.addEventListener("submit", async (e) => {
+        e.preventDefault(); msg.textContent = ""; msg.className = "status-line";
+        try { const err = await onNext(); if (err) { msg.textContent = err; msg.className = "status-line bad"; } }
+        catch { msg.textContent = "Network error."; msg.className = "status-line bad"; }
+      });
+      card.replaceChildren(f);
+      if (fields[0] && fields[0].focus) fields[0].focus();
+    };
+    const welcome = () => form(0, `You're invited to ${info.host}`, `${info.note ? `Invite for ${info.note}. ` : ""}Make your own page in about a minute: pick a username, set a password, then style it your way.`, [], "Let's go", () => step1());
+    const step1 = () => {
+      const name = field("text", "username", "username"); name.value = state.name; name.maxLength = 20;
+      const url = el("small", "url-preview", ""); const show = () => (url.textContent = `${info.host}/${name.value.trim().toLowerCase() || "username"}`); show();
+      name.addEventListener("input", show);
+      form(1, "Choose a username", "This becomes your page's address. Letters, numbers and _ only (2–20).", [name, url], "Next", () => {
+        const v = name.value.trim().toLowerCase().replace(/^@/, "");
+        if (!/^[a-z0-9_]{2,20}$/.test(v)) return "Usernames are 2–20 characters: letters, numbers or _.";
+        state.name = v; step2();
+      }, welcome);
+    };
+    const step2 = () => {
+      const a = field("password", "password (8+ characters)", "new-password"), b = field("password", "repeat it", "new-password");
+      form(2, "Set a password", "You'll use it to log in and edit your page. Nobody else sees it.", [a, b], "Create my page", async () => {
+        if (a.value.length < 8) return "Use at least 8 characters.";
+        if (a.value !== b.value) return "The two passwords don't match.";
+        const r = await api("/api/join", "POST", { token: JOIN, name: state.name, password: a.value });
+        const d = await r.json().catch(() => ({}));
+        if (r.status === 409) { step1(); setTimeout(() => { const m = card.querySelector(".status-line"); if (m) { m.textContent = d.error; m.className = "status-line bad"; } }, 0); return ""; }
+        if (!r.ok) return d.error || "Could not create the account.";
+        say("Welcome!", "Taking you to your new page…");
+        location.replace(`/${d.user}#welcome`);
+      }, step1);
+    };
+    welcome();
+  }
+  if (JOIN) runJoin();
 
   // ── account: who is logged in ─────────────────────────────
   const mayEdit = () => !!me.user && !me.mustChange && (me.admin || me.user === pageName);
@@ -1371,6 +1439,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   fetch("/api/me").then((r) => r.json()).then(async (d) => {
     if (!d || !d.user) return;
     me = d; drawMe();
+    if (location.hash === "#welcome" && mayEdit()) { await remote; runWelcome(); }
     await remote; await sleep(2500); // let the saved settings and the background settle first
     if (mayEdit() && (await fetch(`/api/preview${Q}`, { method: "HEAD" })).status === 404) savePreview();
   }).catch(() => {});
@@ -1761,6 +1830,73 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     else buildSettings();
   }
 
+  // ── welcome guide: five short steps that set up a new page ──
+  function runWelcome() {
+    panel.hidden = false;
+    const STEPS = ["Name", "Picture", "Look", "Links", "Done"];
+    let step = 0;
+    const draw = () => {
+      panel.replaceChildren();
+      const head = el("div", "panel-head"), x = el("button", "btn icon", "✕");
+      x.type = "button"; x.setAttribute("aria-label", "Close guide"); x.title = "Close (your changes stay until you leave the page)";
+      x.addEventListener("click", () => (panel.hidden = true));
+      head.append(el("h2", "", "Welcome"), x);
+      const dots = el("div", "steps");
+      STEPS.forEach((n, i) => { const d = el("span", i === step ? "on" : i < step ? "done" : "", `${i + 1}`); d.title = n; dots.append(d); });
+      const body = el("div", "panel-body"), pane = el("div", "pane");
+      const next = el("button", "btn primary", step === STEPS.length - 1 ? "Save and finish" : "Next"); next.type = "button";
+      const back = el("button", "btn", "Back"); back.type = "button"; back.disabled = step === 0;
+      const msg = el("p", "status-line", "");
+      back.addEventListener("click", () => { step--; draw(); });
+      next.addEventListener("click", async () => {
+        if (step < STEPS.length - 1) { step++; draw(); return; }
+        msg.textContent = "saving…"; msg.className = "status-line";
+        try {
+          const r = await api(`/api/config${Q}`, "PUT", P);
+          if (!r.ok) { msg.textContent = (await r.json().catch(() => ({}))).error || "Could not save."; msg.className = "status-line bad"; return; }
+          dirty = false; savePreview();
+          history.replaceState(null, "", location.pathname);
+          panel.hidden = true;
+        } catch { msg.textContent = "Network error."; msg.className = "status-line bad"; }
+      });
+      if (step === 0) {
+        pane.append(
+          el("h3", "wiz-title", `Hi @${pageName}, let's set up your page`),
+          el("p", "muted", "Everything updates live on the page behind this panel. You can change all of it later from the gear."),
+          row("Your name", text(() => P.displayName, (v) => (P.displayName = v)), "Shown big on your card."),
+          row("A few words about you", area(() => (P.bio || []).join("\n"), (v) => (P.bio = lines(v)), "one line per row, typed out in turn", 3)),
+        );
+      } else if (step === 1) {
+        const { avatarUrl, pic } = avatarControls();
+        pane.append(el("h3", "wiz-title", "Add a picture"), el("p", "muted", "A photo or a GIF. You can skip this and add one later."), group("Picture", avatarUrl, pic));
+      } else if (step === 2) {
+        const same = (c) => c.every((v, i) => v.toLowerCase() === accent[i].toLowerCase());
+        const themes = tiles(Object.entries(THEMES).map(([n, c]) => [n, n, `linear-gradient(90deg, ${c[0]} 0 45%, ${c[1]} 45% 85%, ${c[2]} 85%)`]),
+          () => (Object.entries(THEMES).find(([, c]) => same(c)) || [])[0], (n) => { P.accent = THEMES[n].slice(); });
+        const scenes = tiles(Object.entries(SCENES).map(([k, sc]) => [k, sc.label, SW[k]]), () => P.background, (v) => (P.background = v));
+        scenes.classList.add("big");
+        Object.keys(SCENES).forEach((k, i) => setTimeout(() => {
+          const url = bg.thumb(k), cell = scenes.children[i];
+          if (url && cell && cell.isConnected) cell.firstChild.style.background = `center / cover url("${url}")`;
+        }, 80 + i * 45));
+        pane.append(el("h3", "wiz-title", "Pick a look"), el("p", "muted", "Colours first, then a moving background."), section("Colours", themes), section("Background", scenes));
+        // choosing a colour changes the background thumbnails, so redraw them when it changes
+        themes.addEventListener("click", () => setTimeout(() => Object.keys(SCENES).forEach((k, i) => { const url = bg.thumb(k), cell = scenes.children[i]; if (url && cell) cell.firstChild.style.background = `center / cover url("${url}")`; }), 60));
+      } else if (step === 3) {
+        pane.append(el("h3", "wiz-title", "Add your links"), el("p", "muted", "Paste a link and the icon is picked for you. Skip it if you want."),
+          section("Link buttons", listEditor("links", "link", "Add link button")), section("Social icons", listEditor("socials", "social", "Add social icon")));
+      } else {
+        const link = el("a", "", `${location.origin}/${pageName}`); link.href = `/${pageName}`;
+        pane.append(el("h3", "wiz-title", "You're all set"), el("p", "muted", "Press Save and finish to put your page live. This is its address, to share anywhere:"), link,
+          el("p", "muted", "Later, open the gear (bottom right corner, appears when you move the mouse there) to change anything: songs, lyrics, fonts, cursors and more."));
+      }
+      body.append(pane);
+      const foot = el("div", "panel-foot"); foot.append(back, next, msg);
+      panel.append(head, dots, body, foot);
+    };
+    draw();
+  }
+
   // ── admin: create users, reset passwords ──────────────────
   async function buildAdmin() {
     panel.hidden = false;
@@ -1817,11 +1953,53 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     };
     create.addEventListener("click", add);
     nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    // invite links: one use each, the friend picks their own username and password
+    const invNote = field("text", "who is it for? (optional)", "off"); invNote.maxLength = 60;
+    const days = el("select", "sel"); days.setAttribute("aria-label", "Valid for");
+    [[1, "valid 1 day"], [7, "valid 7 days"], [30, "valid 30 days"]].forEach(([v, l]) => { const o = el("option", "", l); o.value = v; days.append(o); });
+    days.value = "7";
+    const invMake = el("button", "btn primary", "Create invite link"); invMake.type = "button";
+    const invOut = el("div", "handout"), invList = el("div", "setups"), invMsg = el("small", "", "");
+    invOut.hidden = true;
+    const linkOf = (t) => `${location.origin}/join/${t}`;
+    const copyLink = async (t, btn) => { try { await navigator.clipboard.writeText(linkOf(t)); btn.textContent = "Copied"; setTimeout(() => (btn.textContent = "Copy link"), 1500); } catch { invMsg.textContent = "Select the link and copy it by hand."; } };
+    const drawInvites = async () => {
+      let d;
+      try { d = await post("/api/invites", "GET"); } catch (e) { invMsg.textContent = e.message; return; }
+      const mkb = (label, cls, fn) => { const b = el("button", `btn ${cls}`, label); b.type = "button"; b.addEventListener("click", () => fn(b)); return b; };
+      const ago = (ms) => { const dd = Math.ceil(ms / 86400_000); return dd <= 1 ? "less than a day" : `${dd} days`; };
+      invList.replaceChildren(...(d.invites.length ? d.invites : []).map((i) => {
+        const rowEl = el("div", "setup"), info = el("div", "setup-info"), acts = el("div", "setup-acts");
+        const live = !i.usedBy && i.exp > Date.now();
+        info.append(el("b", "", i.note || "Invite link"), el("span", "", i.usedBy ? `used by @${i.usedBy}` : live ? `unused · expires in ${ago(i.exp - Date.now())}` : "expired"));
+        if (live) acts.append(mkb("Copy link", "", (b) => copyLink(i.token, b)));
+        acts.append(mkb("✕", "icon", async () => {
+          if (live && !confirm("Cancel this invite? The link will stop working.")) return;
+          try { await post(`/api/invites?token=${i.token}`, "DELETE"); drawInvites(); } catch (e) { invMsg.textContent = e.message; }
+        }));
+        rowEl.append(info, acts);
+        return rowEl;
+      }));
+      if (!d.invites.length) invList.replaceChildren(el("p", "muted", "No invites yet."));
+    };
+    invMake.addEventListener("click", async () => {
+      invMsg.textContent = "creating…";
+      try {
+        const d = await post("/api/invites", "POST", { note: invNote.value, days: Number(days.value) });
+        const code = el("code", "", linkOf(d.token)), copy = el("button", "btn", "Copy link"); copy.type = "button";
+        copy.addEventListener("click", () => copyLink(d.token, copy));
+        invOut.replaceChildren(el("b", "", "Invite link ready"), code, copy,
+          el("small", "", "Send it to one person. It works once: they choose their username and password, then a short guide sets up their page."));
+        invOut.hidden = false; invNote.value = ""; invMsg.textContent = ""; drawInvites();
+      } catch (e) { invMsg.textContent = e.message; }
+    });
     pane.append(
       el("p", "muted", "Each user gets a page at /username and can edit only that page. You can edit all of them."),
-      section("New user", pair(nameIn, create), note, handout),
+      section("Invite a friend", el("p", "muted", "Make a link that lets one person create their own account."), pair(invNote, days), invMake, invMsg, invOut, invList),
+      section("Create an account by hand", pair(nameIn, create), note, handout),
       section("Everyone", list),
     );
+    drawInvites();
     body.append(pane);
     panel.append(headRow, body);
     draw();
@@ -1849,15 +2027,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     void: `radial-gradient(circle,color-mix(in srgb,var(--c1) 35%,transparent),transparent 70%),${dark}`,
   };
 
-  function buildSettings() {
-    panel.replaceChildren();
-    const headRow = el("div", "panel-head");
-    const close = el("button", "btn icon", "✕"); close.type = "button";
-    close.setAttribute("aria-label", "Close settings");
-    close.addEventListener("click", () => (panel.hidden = true));
-    headRow.append(el("h2", "", "Settings"), close);
-
-    // profile
+  // The picture URL box and the upload button, used in settings and in the welcome guide.
+  function avatarControls() {
     const avatarUrl = text(() => (String(P.avatar).startsWith("data:") ? "" : P.avatar), (v) => (P.avatar = v), "image or GIF link, or upload below");
     const pic = upload("Upload picture", "image/*", async (f, note) => {
       try {
@@ -1884,6 +2055,19 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         changed();
       } catch { note.textContent = "Could not read that image."; }
     });
+    return { avatarUrl, pic };
+  }
+
+  function buildSettings() {
+    panel.replaceChildren();
+    const headRow = el("div", "panel-head");
+    const close = el("button", "btn icon", "✕"); close.type = "button";
+    close.setAttribute("aria-label", "Close settings");
+    close.addEventListener("click", () => (panel.hidden = true));
+    headRow.append(el("h2", "", "Settings"), close);
+
+    // profile
+    const { avatarUrl, pic } = avatarControls();
     const profile = [
       row("Name", text(() => P.displayName, (v) => (P.displayName = v)), `Shown big on the card. Your username @${pageName} and UID${pageUid ? ` ${pageUid}` : ""} are fixed.`),
       row("Tagline", text(() => P.tagline, (v) => (P.tagline = v), "shown after your @handle")),
@@ -2235,6 +2419,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Logged in", el("p", "muted", `@${me.user}${me.admin ? " · admin" : ""}${me.user === pageName ? "" : ` · editing @${pageName}'s page`}`),
         me.admin ? el("p", "muted", "Your password is the ADMIN_PASSWORD secret on the worker. New users are made from the admin button above the gear.") : pwBtn, outBtn),
       section("This page", pageLink),
+      section("Setup guide", el("p", "muted", "A short walk through name, picture, look and links."), (() => { const b = el("button", "btn", "Run the setup guide"); b.type = "button"; b.addEventListener("click", runWelcome); return b; })()),
     ];
 
     const content = { profile, links: linkSec, style: styleTab, bg: background, music, setups: setupTab, account };
