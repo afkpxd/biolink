@@ -400,15 +400,6 @@
       else t.append(el("span", "act-elapsed"));
       return t;
     };
-    // custom status
-    const custom = acts.find((a) => a.type === 4);
-    if (custom && (custom.state || (custom.emoji && custom.emoji.name))) {
-      const c = el("div", "act custom");
-      if (custom.emoji && custom.emoji.id) { const i = new Image(); i.alt = custom.emoji.name || ""; i.src = `https://cdn.discordapp.com/emojis/${custom.emoji.id}.${custom.emoji.animated ? "gif" : "png"}?size=48`; i.className = "act-emoji"; c.append(i); }
-      else if (custom.emoji && custom.emoji.name) c.append(el("span", "act-emoji", custom.emoji.name));
-      if (custom.state) c.append(el("span", "main", custom.state));
-      cards.push(c);
-    }
     // music on Spotify: "playing <song> on Spotify"
     if (d.listening_to_spotify && d.spotify && d.spotify.song) {
       const sp = d.spotify, ts = sp.timestamps || {};

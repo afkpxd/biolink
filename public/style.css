@@ -158,10 +158,10 @@ body.entered .card-wrap {
 }
 .avatar.gen { background: radial-gradient(circle at 30% 25%, var(--c1), #2a0008 60%, #000); text-shadow: 0 0 18px var(--c1); }
 .status {
-  position: absolute; right: -2px; bottom: -2px; width: 28px; height: 28px; border-radius: 50%; z-index: 4;
-  display: grid; place-items: center; background: #050505; box-shadow: 0 0 0 2px #050505;
+  position: absolute; right: 4px; bottom: 4px; width: 22px; height: 22px; border-radius: 50%; z-index: 4;
+  display: grid; place-items: center; background: #050505;
 }
-.status svg { width: 17px; height: 17px; display: block; }
+.status svg { width: 18px; height: 18px; display: block; }
 .avatar-deco { position: absolute; inset: -11px; width: calc(100% + 22px); height: calc(100% + 22px); max-width: none; object-fit: contain; pointer-events: none; z-index: 3; }
 
 /* ── name ───────────────────────────────────── */
@@ -844,9 +844,6 @@ body.entered #activity { opacity: 1; }
 .act-bar i { display: block; height: 100%; width: 0; background: var(--c1); transition: width 1s linear; }
 .act-nums { display: flex; justify-content: space-between; font-size: 10px; color: var(--dim); }
 .act-elapsed { font-size: 10.5px; color: var(--dim); }
-.act.custom { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
-.act.custom .main { font-size: 13px; font-weight: 700; }
-.act-emoji { width: 22px; height: 22px; font-size: 20px; line-height: 22px; flex: none; }
 @media (max-width: 1040px) {
   #activity { position: relative; left: auto; top: auto; translate: none; width: min(460px, 100%); margin-top: 14px; }
 }
