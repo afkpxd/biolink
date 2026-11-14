@@ -656,7 +656,7 @@ async function api(request, env, ctx, url) {
     if (path === "users" && method === "DELETE") {
       const name = String(url.searchParams.get("name") || "").toLowerCase();
       if (!NAME.test(name) || !(await env.KV.get(`user:${name}`))) return json({ error: "No such user." }, 404);
-      await Promise.all(["user", "config", "setups", "views", "preview", "previewv", "bgthumb", "bgthumbv", "discord", "dtoken"].map((k) => env.KV.delete(`${k}:${name}`)));
+      await Promise.all(["user", "config", "setups", "views", "preview", "previewv", "bgthumb", "bgthumbv", "discord", "dtoken", "seen"].map((k) => env.KV.delete(`${k}:${name}`)));
       ctx.waitUntil(sweep(env));
       return json({ ok: true });
     }
@@ -767,6 +767,23 @@ async function api(request, env, ctx, url) {
       const v = Date.now().toString(36) + hex(crypto.getRandomValues(new Uint8Array(2)));
       await env.KV.put(`${path}:${v}`, bytes, { metadata: { type, v, by: me.user } });
       return json({ ok: true, src: `/api/${path}?v=${v}`, size: bytes.byteLength });
+    }
+    return json({ error: "Method not allowed." }, 405);
+  }
+
+  // When each settings section was last opened by the logged-in person, for the "new" marks. Private to them.
+  if (path === "seen") {
+    const fail = signedIn();
+    if (fail) return fail;
+    const key = `seen:${me.user}`;
+    if (method === "GET") return json({ seen: (await env.KV.get(key, "json")) || {} });
+    if (method === "PUT") {
+      const b = await body(4000);
+      if (b.bad || b.tooBig || !b.value || typeof b.value.seen !== "object" || !b.value.seen) return json({ error: "Invalid." }, 400);
+      const clean = {};
+      for (const [k, v] of Object.entries(b.value.seen).slice(0, 60)) if (/^[a-z.]{1,30}$/.test(k) && typeof v === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(v)) clean[k] = v;
+      await env.KV.put(key, JSON.stringify(clean));
+      return json({ ok: true });
     }
     return json({ error: "Method not allowed." }, 405);
   }

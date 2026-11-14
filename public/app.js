@@ -2065,7 +2065,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   }).catch(() => {});
   async function logout() {
     try { await api("/api/logout", "POST"); } catch {}
-    me = { user: null }; setups = []; setupsLoaded = false;
+    me = { user: null }; setups = []; setupsLoaded = false; news.loaded = false; news.seen = {};
     drawMe();
     panel.hidden = true;
   }
@@ -2360,7 +2360,68 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     l.append(el("span", "", label), i, out);
     return l;
   };
-  const tiles = (opts, get, set) => {
+  // ── what's new ─────────────────────────────────────────────
+  // Each entry: a settings section, when its items were added, and which items ("*" = the whole section). An item is new for
+  // someone while it was added after the last time they opened that section; before they have opened it, after their
+  // starting point (everybody 6am on 14 Nov 2026 UTC, except the admin, who only gets what came with the new styles).
+  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z";
+  const NAME_FONTS_NEW = ["Syncopate", "Michroma", "Audiowide", "Bungee", "Fredoka", "Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Cinzel", "Cinzel Decorative", "UnifrakturCook", "Pirata One"];
+  const TEXT_FONTS_NEW = ["Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Fredoka", "Cormorant Garamond", "IM Fell English", "Cinzel"];
+  const NEWS = [
+    ["discord", "2026-11-14T14:37:00Z", ["*"]],
+    ["links", "2026-11-14T14:37:00Z", ["feat:suggested"]],
+    ["style.intro", "2026-11-14T15:41:00Z", ["*"]],
+    ["style.act", "2026-11-14T16:01:00Z", ["*"]],
+    ["style.intro", T_STYLES, ["intro:welcome", "intro:blocks", "intro:bubbles", "intro:candle"]],
+    ["style.colours", T_STYLES, ["Y2K", "Aqua", "Cotton", "Retro", "Gothic", "Rose", "Slate", "Sage"].map((n) => `theme:${n}`)],
+    ["style.colours", T_AFTER, ["feat:colourways"]],
+    ["style.card", T_STYLES, ["card:aqua", "card:bubble", "card:paper", "card:gothic"]],
+    ["style.name", T_STYLES, ["name:gloss", "name:shadow", ...NAME_FONTS_NEW.map((n) => `font:${n}`)]],
+    ["style.text", T_STYLES, TEXT_FONTS_NEW.map((n) => `font:${n}`)],
+    ["style.buttons", T_STYLES, ["links:gel", "links:bevel", "links:plain"]],
+    ["style.cursor", T_STYLES, ["cursor:heart", "cursor:orb", "cursor:dagger"]],
+    ["style.entrance", T_STYLES, ["enter:soft", "enter:pop"]],
+    ["bg", T_STYLES, ["mesh", "gradient", "bubbles", "sparkle", "grid", "cathedral"].map((n) => `bg:${n}`).concat(["embers", "sparkles", "bubbles", "petals", "ash", "hearts"].map((n) => `particles:${n}`))],
+    ["music", T_AFTER, ["feat:scsearch"]],
+    ["setups", T_STYLES, ["feat:looks"]],
+  ];
+  const FOLD_ID = { "Colours": "style.colours", "Card": "style.card", "Name": "style.name", "Text font": "style.text", "Buttons": "style.buttons",
+    "Discord activity": "style.act", "Cursor": "style.cursor", "Intro": "style.intro", "Entrance": "style.entrance" };
+  const PICK_SECTION = { card: "style.card", border: "style.card", name: "style.name", links: "style.buttons", socials: "style.buttons", cursor: "style.cursor",
+    enter: "style.entrance", intro: "style.intro", act: "style.act", particles: "bg" };
+  const news = { seen: {}, base: {}, loaded: false, folds: {}, tabs: {}, bar: null, putTimer: 0 };
+  const newsStart = () => (me.admin ? "2026-11-14T16:05:00Z" : "2026-11-14T06:00:00Z");
+  const newsSections = [...new Set(NEWS.map((e) => e[0]))];
+  const newsTab = (sec) => (sec.startsWith("style.") ? "style" : sec);
+  // Is this item new against a given record of when sections were last opened?
+  const newIn = (seen, sec, key) => NEWS.some(([s, t, keys]) => s === sec && keys.includes(key) && t > (seen[sec] || newsStart()));
+  const isNewItem = (sec, key) => newIn(news.base, sec, key);      // for the marks inside the panel: steady while it is open
+  const liveNew = (sec) => NEWS.some(([s, t]) => s === sec && t > (news.seen[sec] || newsStart())); // for the "!" and tab dots: clears once opened
+  const anyMarks = () => newsSections.some((sec) => NEWS.some(([s, t]) => s === sec && t > (news.base[sec] || newsStart())));
+  const newTag = () => el("em", "new-tag", "NEW");
+  const tagItem = (node, sec, key) => { if (isNewItem(sec, key)) { node.classList.add("is-new"); node.append(newTag()); } return node; };
+  const tagFeat = (node, sec, key) => { if (isNewItem(sec, key) && node.firstChild) node.firstChild.append(" ", newTag()); return node; };
+  async function loadSeen() {
+    try { const r = await fetch("/api/seen"); const d = await r.json().catch(() => ({})); news.seen = r.ok && d.seen && typeof d.seen === "object" ? d.seen : {}; } catch { news.seen = {}; }
+    news.loaded = true;
+  }
+  const putSeen = () => { clearTimeout(news.putTimer); news.putTimer = setTimeout(() => api("/api/seen", "PUT", { seen: news.seen }).catch(() => {}), 500); };
+  function refreshMarks() {
+    Object.entries(news.folds).forEach(([id, d]) => { const m = d.querySelector(":scope > summary .fold-new"); if (m) m.hidden = !liveNew(id); });
+    Object.entries(news.tabs).forEach(([id, t]) => t.classList.toggle("has-new", newsSections.some((sec) => newsTab(sec) === id && liveNew(sec))));
+    if (news.bar) news.bar.hidden = !anyMarks();
+  }
+  // Opening a section counts as having seen what is new in it.
+  function markSeen(sec) {
+    if (!liveNew(sec) && news.seen[sec]) return;
+    news.seen[sec] = new Date().toISOString(); putSeen(); refreshMarks();
+  }
+  function clearAllNew() {
+    const now = new Date().toISOString();
+    newsSections.forEach((sec) => (news.seen[sec] = now));
+    news.base = { ...news.seen }; putSeen();
+  }
+  const tiles = (opts, get, set, tag) => {
     const box = el("div", "tiles");
     box.mark = () => { const v = get(); [...box.children].forEach((c, i) => c.setAttribute("aria-pressed", String(opts[i][0] === v))); };
     opts.forEach(([value, label, sw]) => {
@@ -2368,6 +2429,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       b.type = "button";
       const prev = el("i"); if (sw) prev.style.background = sw;
       b.append(prev, el("span", "", label));
+      if (tag) tag(b, value);
       b.addEventListener("click", () => { set(value); changed(); box.mark(); });
       box.append(b);
     });
@@ -2379,7 +2441,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const d = el("details", "fold"), box = el("div", "fold-body");
     d.open = open;
     box.append(...kids.map((k) => k.box || k));
-    d.append(el("summary", "", title), box);
+    const sum = el("summary", "", title);
+    d.append(sum, box);
+    const sec = FOLD_ID[title];
+    if (sec) {
+      news.folds[sec] = d;
+      if (isNewItem(sec, "*")) sum.append(" ", newTag());
+      const bang = el("span", "fold-new", "!"); bang.title = "Something new in here"; bang.hidden = !liveNew(sec);
+      sum.append(bang);
+      d.addEventListener("toggle", () => { if (d.open) markSeen(sec); });
+    }
     return d;
   };
   const COMMON_ICONS = ["discord", "youtube", "twitch", "instagram", "tiktok", "x", "spotify", "soundcloud", "github", "steam", "telegram", "snapchat",
@@ -2497,6 +2568,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       const b = el("button", "ptile"); b.type = "button";
       const stage = el("div", "pv"); stage.append(PREVIEW[key](value));
       b.append(stage, el("span", "", label));
+      if (PICK_SECTION[key]) tagItem(b, PICK_SECTION[key], `${key}:${value}`);
       b.setAttribute("aria-pressed", String(cur() === value));
       b.addEventListener("click", () => {
         (P.style = P.style || clone(DEFAULTS.style))[key] = value;
@@ -2515,6 +2587,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     names.forEach((n) => {
       useFont(n);
       const b = el("button", "ftile", n); b.type = "button"; b.style.fontFamily = `"${n}", sans-serif`;
+      tagItem(b, key === "nameFont" ? "style.name" : "style.text", `font:${n}`);
       b.setAttribute("aria-pressed", String(cur() === n));
       b.addEventListener("click", () => { (P.style = P.style || clone(DEFAULTS.style))[key] = n; [...box.children].forEach((c) => c.setAttribute("aria-pressed", String(c === b))); changed(); });
       box.append(b);
@@ -2554,7 +2627,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       const r = await api("/api/login", "POST", { user: user.value, password: pass.value });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) return d.error || "Could not log in.";
-      me = d; setups = []; setupsLoaded = false;
+      me = d; setups = []; setupsLoaded = false; news.loaded = false;
       drawMe(); openPanel();
     });
   }
@@ -2585,7 +2658,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (!me.user) buildLogin();
     else if (me.mustChange) buildNewPassword(true);
     else if (!mayEdit()) buildNotYours();
-    else buildSettings();
+    else if (!news.loaded) loadSeen().then(() => { if (!panel.hidden) { news.base = { ...news.seen }; buildSettings(); } });
+    else { news.base = { ...news.seen }; buildSettings(); }
   }
 
   // ── welcome guide: five short steps that set up a new page ──
@@ -2914,6 +2988,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   }
 
   function buildSettings() {
+    news.folds = {}; news.tabs = {};
     panel.replaceChildren();
     const headRow = el("div", "panel-head");
     const close = el("button", "btn icon", "✕"); close.type = "button";
@@ -2949,6 +3024,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       Object.entries(THEMES).map(([name, c]) => [name, name, `linear-gradient(90deg, ${c[0]} 0 45%, ${c[1]} 45% 85%, ${c[2]} 85%)`]),
       () => (Object.entries(THEMES).find(([, c]) => same(c)) || [])[0],
       (name) => { P.accent = THEMES[name].slice(); pickerEls.forEach((p, i) => (p.value = P.accent[i])); },
+      (b, v) => tagItem(b, "style.colours", `theme:${v}`),
     );
     const pickers = el("div", "pickers");
     ["Main", "Secondary", "Highlight"].forEach((label, i) => {
@@ -3010,7 +3086,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const styleTab = [
       styleBar, styleNone,
       fold("Colours", true, presets, group("Your own colours", pickers),
-        group("Your colourways", ways, pair(wayName, waySave), wayNote, el("small", "", "Saves the three colours above under a name, so you can come back to them. They are kept with this page."))),
+        tagFeat(group("Your colourways", ways, pair(wayName, waySave), wayNote, el("small", "", "Saves the three colours above under a name, so you can come back to them. They are kept with this page.")), "style.colours", "feat:colourways")),
       fold("Corners", false, el("p", "muted", "How round things are, whatever style you pick. 0 is sharp."), (() => {
         const box = el("div", "sliders");
         [["rCard", "Card", 0, 48, 1, "px"], ["rBtn", "Buttons and boxes", 0, 32, 1, "px"], ["rAv", "Picture", 0, 50, 1, "%"]]
@@ -3129,7 +3205,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       sliders("bgImage", [["dim", "Picture brightness", 0, 1.2], ["blur", "Picture blur", 0, 20, 1, "px"], ["cover", "Effect strength", 0.3, 6]]),
     );
 
-    const sceneTiles = tiles(Object.entries(SCENES).map(([k, sc]) => [k, sc.label, SW[k]]), () => P.background, (v) => { P.background = v; drawTune(); });
+    const sceneTiles = tiles(Object.entries(SCENES).map(([k, sc]) => [k, sc.label, SW[k]]), () => P.background, (v) => { P.background = v; drawTune(); }, (b, v) => tagItem(b, "bg", `bg:${v}`));
     sceneTiles.classList.add("big");
     // Swap each sketch for a real render, one per frame so the panel never stutters.
     Object.keys(SCENES).forEach((k, i) => setTimeout(() => {
@@ -3219,7 +3295,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const scPick = (t) => { scIn.value = t.url; scIn.dispatchEvent(new Event("input", { bubbles: true })); };
     const scLink = row("SoundCloud track link", scIn);
     scLink.append(scNote);
-    scRow.append(scLink, group("Search SoundCloud", scSearchBox(() => P.music.title, scPick)));
+    scRow.append(scLink, tagFeat(group("Search SoundCloud", scSearchBox(() => P.music.title, scPick)), "music", "feat:scsearch"));
     if (sc && sc.error) scStatus(sc.error, true);
 
     // lyrics
@@ -3305,9 +3381,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
           setTimeout(buildSettings, 0); // the link list below picks up the change
         }));
       });
-      suggest.append(section("Suggested from your Discord", el("p", "muted", "Your public Discord connections. Switch one on to add it as a link button, off to remove it. You can still edit or reorder them below."), box));
+      suggest.append(tagFeat(section("Suggested from your Discord", el("p", "muted", "Your public Discord connections. Switch one on to add it as a link button, off to remove it. You can still edit or reorder them below."), box), "links", "feat:suggested"));
     } else {
-      suggest.append(section("Suggested from your Discord", el("p", "muted", linkedD ? "Discord shows no public connections to suggest. Make some public in Discord → Settings → Connections, then press Refresh in the Discord tab." : "Link your Discord in the Discord tab to get your connections suggested here.")));
+      suggest.append(tagFeat(section("Suggested from your Discord", el("p", "muted", linkedD ? "Discord shows no public connections to suggest. Make some public in Discord → Settings → Connections, then press Refresh in the Discord tab." : "Link your Discord in the Discord tab to get your connections suggested here.")), "links", "feat:suggested"));
     }
     // links
     const linkSec = [
@@ -3430,7 +3506,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       el("p", "muted", "A setup remembers everything on the page: picture, name, links, colours, background and its sliders, song and lyrics. When you load one you choose which parts to take. Then press Save to put it live."),
       section("Save", pair(setupName, addSetup), setupNote),
       section("Your setups", setupList),
-      section("Starter looks", el("p", "muted", "Ready-made styles to start from. Pick which parts to take, then tweak and save as your own setup."), looksList),
+      tagFeat(section("Starter looks", el("p", "muted", "Ready-made styles to start from. Pick which parts to take, then tweak and save as your own setup."), looksList), "setups", "feat:looks"),
     ];
 
     // account
@@ -3451,6 +3527,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const panes = {};
     const show = (id) => {
       activeTab = id;
+      // visiting a tab counts as seeing what is new in it; on Style, the folds that are already open
+      newsSections.filter((sec) => sec === id).forEach(markSeen);
+      if (id === "style") Object.entries(news.folds).forEach(([sec, d]) => { if (d.open) markSeen(sec); });
       [...tabBar.children].forEach((t) => t.setAttribute("aria-selected", String(t.dataset.id === id)));
       Object.entries(panes).forEach(([k, p]) => (p.hidden = k !== id));
       body.scrollTop = 0;
@@ -3472,6 +3551,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     setTimeout(edges, 0);
     TABS.forEach(([id, label]) => {
       const t = el("button", "tab", label); t.type = "button"; t.dataset.id = id; t.setAttribute("role", "tab");
+      news.tabs[id] = t; t.append(el("i", "tab-dot"));
       t.addEventListener("click", () => show(id));
       tabBar.append(t);
       const pane = el("div", "pane"); pane.setAttribute("role", "tabpanel");
@@ -3480,6 +3560,12 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       body.append(pane);
     });
     show(activeTab);
+    // a strip under the tabs while there is anything marked new
+    const bar = el("div", "news-bar"), clear = el("button", "btn", "Clear all new");
+    clear.type = "button";
+    clear.addEventListener("click", () => { clearAllNew(); buildSettings(); });
+    bar.append(el("b", "news-sq", "!"), el("span", "", "Yellow marks show what's new since you last looked."), clear);
+    news.bar = bar; refreshMarks();
 
     // footer
     const foot = el("div", "panel-foot");
@@ -3501,7 +3587,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     reset.addEventListener("click", () => { P = clone(BASE); buildSettings(); changed(); });
     foot.append(save, reset, statusEl);
 
-    panel.append(headRow, tabBar, body, foot);
+    panel.append(headRow, tabBar, bar, body, foot);
   }
 
   const dock = $("dock");
