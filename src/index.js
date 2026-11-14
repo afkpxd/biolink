@@ -236,7 +236,7 @@ const COMMANDS = [
   { name: "invite", description: "Make a one-use invite link (owner only)", type: 1, integration_types: [0, 1], contexts: [0, 1, 2],
     options: [
       { type: 4, name: "days", description: "How long it works (default 7)", required: false, choices: [{ name: "1 day", value: 1 }, { name: "7 days", value: 7 }, { name: "30 days", value: 30 }] },
-      { type: 3, name: "note", description: "Who it is for (only you see this)", required: false, max_length: 60 },
+      { type: 3, name: "note", description: "Who it is for (saved in the admin panel)", required: false, max_length: 60 },
     ] },
 ];
 async function verifyDiscord(request, env, text) {
@@ -290,7 +290,7 @@ async function pageCard(env, origin, person, mine) {
     author: { name: `@${user}`, url: link, ...(avatar ? { icon_url: avatar } : {}) },
     title: clean(name, 120) || user, url: link, color: colour,
     description: [tag ? `*${md(tag)}*` : "", bio].filter(Boolean).join("\n") || undefined,
-    fields, footer: { text: mine ? `${host}/${user === admin ? "" : user} · only you can see this` : `${host}${user === admin ? "" : "/" + user}` },
+    fields, footer: { text: `${host}${user === admin ? "" : "/" + user}` },
   };
   if (v) embed.image = { url: `${origin}/api/preview?u=${user}&v=${v}` };
   if (avatar) embed.thumbnail = { url: avatar };
@@ -329,15 +329,14 @@ async function runCommand(env, origin, it) {
     let user = "";
     for (const k of keys) { const rec = await env.KV.get(k.name, "json"); if (rec && who && rec.id === who) { user = k.name.slice(8); break; } }
     const person = user ? (await listPeople(env)).find((p) => p.username === user) : null;
-    return person ? say(await pageCard(env, origin, person, true), true)
+    return person ? say(await pageCard(env, origin, person))
       : say({ content: `Your Discord isn't linked to a page. Log in at ${origin}, open the gear, then the Discord tab, and press Link my Discord.` }, true);
   }
   if (data.name === "invite") {
     const cfg = (await env.KV.get("botcfg", "json")) || {};
     if (!who || !cfg.inviteUser || who !== String(cfg.inviteUser)) return say({ content: "Only the person set up as the owner can make invites." }, true);
     const inv = await createInvite(env, opt("note"), opt("days"));
-    const left = Math.round((inv.exp - Date.now()) / 86400_000);
-    return say({ content: `Invite link (works once, valid ${left} day${left === 1 ? "" : "s"}${inv.note ? `, note: ${inv.note}` : ""}):\n${origin}/join/${inv.token}` }, true);
+    return say({ content: `${origin}/join/${inv.token}` });
   }
   return say({ content: "I don't know that command." }, true);
 }

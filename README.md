@@ -59,8 +59,8 @@ The site needs a Discord application for the login. Once, as the owner:
 
 The same Discord app can answer slash commands, hosted on this worker (Discord sends each command here as a signed web request, so no bot token or always-on server is needed):
 
-- `/page user` shows someone's page with its preview picture, `/users` lists everyone, `/me` shows the page linked to the Discord account that asks (only they see it).
-- `/invite [days] [note]` makes a one-use invite link, shown only to the person who ran it. Only the Discord user ID saved in the admin panel (shield → Discord bot) can use it.
+- `/page user` shows someone's page with its preview picture, `/users` lists everyone, `/me` shows the page linked to the Discord account that asks (visible to everyone in the channel).
+- `/invite [days] [note]` makes a one-use invite link and posts just the link in the channel. Only the Discord user ID saved in the admin panel (shield → Discord bot) can use it.
 
 To switch it on:
 
