@@ -825,25 +825,6 @@ float w=.05+.4/(1.+z*3.);float line=max(smoothstep(w,0.,gx),smoothstep(w,0.,gz))
 float fade=exp(-z*.07)*(1.-exp(-z*2.));
 vec3 g=mix(c2*.12,c1,line*fade*K.y);col=g+c1*line*fade*K.y*.4;col+=c1*exp(-(hz-uv.y)*14.)*.2*K.y;}
 return col;}` },
-    cathedral: { label: "Cathedral", opts: [["glow","Window glow",0,3,1],["rays","Light rays",0,3,1],["dust","Dust",0,3,1]], src: `vec3 scene(vec2 uv){
-vec3 col=vec3(.03,.02,.024)+c2*.05*fbm(uv*2.+t*.01);
-float P=.62;float id=floor(uv.x/P+.5);float px=uv.x-id*P;
-vec2 p=vec2(px,uv.y+.4);float hw=.115,hb=.42,top=.78;
-float wx=hw*(p.y<hb?1.:clamp((top-p.y)/(top-hb),0.,1.));
-float inside=step(0.,p.y)*step(abs(px),wx)*step(p.y,top);
-float edge=smoothstep(.012,0.,abs(abs(px)-wx))*step(0.,p.y)*step(p.y,top)+smoothstep(.012,0.,abs(p.y))*step(abs(px),hw);
-float hh=hash(vec2(id,3.1));
-float bars=smoothstep(.006,0.,abs(fract(p.y*7.)-.5)-.485)+smoothstep(.006,0.,abs(px));
-vec3 glass=mix(c1,c2,smoothstep(.2,.8,fbm(vec2(px*9.,p.y*5.)+hh*9.)));glass=mix(glass,c3,.18*smoothstep(.55,.9,p.y));
-vec3 wcol=glass*(.45+.55*fbm(vec2(px*6.,p.y*3.)+t*.02))*(1.-.75*bars);
-col=mix(col,wcol*(1.1+K.x*.9),inside);
-col+=c3*.08*edge;
-float ray=smoothstep(.2,1.,.5+.5*sin((uv.x+uv.y*.42)*18.+hh*6.))*smoothstep(.55,-.5,uv.y)*smoothstep(-.7,.1,uv.y+.5);
-float haze=.5+.5*fbm(uv*3.+vec2(0.,t*.03));
-col+=glass*ray*haze*.22*K.y*(.3+.7*step(.0,.6-uv.y));
-vec2 dp=uv*14.+vec2(t*.05,-t*.07);vec2 di=floor(dp);float dh=hash(di);
-col+=c3*step(.985,dh)*smoothstep(.3,0.,length(fract(dp)-.5))*(.5+.5*sin(t*1.5+dh*30.))*.5*K.z;
-return col;}` },
     void: { label: "Void (off)", opts: [["glow","Glow",0,4,1],["size","Glow size",0.3,3,1],["fog","Fog",0,5,1]], src: `vec3 scene(vec2 uv){
 float d=length(uv-(m-.5)*vec2(r.x/r.y,1.));
 return vec3(.004)+c1*(.05+.12*a)*K.x*exp(-d*d*5./(K.y*K.y))+c2*.03*K.z*fbm(uv*2.+t*.05);}` },
@@ -1498,6 +1479,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         if (sc === st) { playing = false; document.body.classList.remove("playing"); render(); }
         if (scStatus) scStatus(msg, true);
       };
+      setTimeout(() => { if (!st.w && !st.dead && !st.error && scStatus) scStatus("Still loading… SoundCloud is slow to answer. It keeps trying.", false); }, 6000);
       const slow = setTimeout(() => { if (!st.w) fail("SoundCloud didn't load this link. Check that it is a public track."); }, 12000);
       loadSC().then((SC) => {
         if (st.dead) return;
@@ -1796,6 +1778,84 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     return o;
   }
 
+  // ── readable colours: text, icons and fills follow what is actually on screen ──
+  // Whatever the colours and background, text must stay readable: it flips to dark on a light backdrop, accent colours
+  // that would vanish are moved toward light or dark, and text on an accent fill picks black or white.
+  const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const rgbOf = (hex) => { const n = parseInt(String(hex).replace("#", ""), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  const lumHex = (hex) => { const [r, g, b] = rgbOf(hex); return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); };
+  const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  // The colour moved toward white (on a dark surface) or black (on a light one) until it reads, or itself if it already does.
+  function readable(hex, Yb, want) {
+    if (ratio(lumHex(hex), Yb) >= want) return hex;
+    const c0 = rgbOf(hex), tgt = Yb < 0.18 ? 255 : 0;
+    for (let t = 0.1; t <= 1.001; t += 0.1) {
+      const out = "#" + c0.map((v) => Math.round(v + (tgt - v) * t).toString(16).padStart(2, "0")).join("");
+      if (ratio(lumHex(out), Yb) >= want) return out;
+    }
+    return tgt ? "#ffffff" : "#000000";
+  }
+  // [brightness, how opaque] of each card style, to work out what the text actually sits on
+  const CARD_BEHIND = { glass: [0.002, 0.72], solid: [0.003, 1], outline: [0, 0.28], neon: [0.002, 0.72], soft: [0.007, 0.64], bare: [0, 0], aqua: [1, 0.24], bubble: [1, 0.1], gothic: [0.002, 0.95], paper: [1, 1] };
+  const probe = document.createElement("canvas"); probe.width = 16; probe.height = 9;
+  const pctx = probe.getContext("2d", { willReadFrequently: true });
+  const avgLum = (data) => { let sum = 0; for (let i = 0; i < data.length; i += 4) sum += 0.2126 * lin(data[i]) + 0.7152 * lin(data[i + 1]) + 0.0722 * lin(data[i + 2]); return sum / (data.length / 4); };
+  let imgLum = null, imgLumFor = "";
+  function measureImage() {
+    const src = imageOn() ? imageSrc() : "";
+    if (src === imgLumFor) return;
+    imgLumFor = src; imgLum = null;
+    if (!src) return;
+    const i = new Image(); i.crossOrigin = "anonymous";
+    i.onload = () => { try { pctx.clearRect(0, 0, 16, 9); pctx.drawImage(i, 0, 0, 16, 9); imgLum = avgLum(pctx.getImageData(0, 0, 16, 9).data); } catch { imgLum = 0.25; } contrastSoon(); };
+    i.onerror = () => { imgLum = 0.25; contrastSoon(); }; // can't read it (another site's picture): assume middling
+    i.src = src;
+  }
+  // How bright the page background is right now, from a tiny copy of the frame (and the picture behind it, if any).
+  function backgroundLum() {
+    let L = 0.02;
+    try {
+      pctx.globalCompositeOperation = "source-over"; pctx.fillStyle = "#000"; pctx.fillRect(0, 0, 16, 9);
+      bg.snap(pctx, 16, 9);
+      L = avgLum(pctx.getImageData(0, 0, 16, 9).data);
+    } catch {}
+    if (imageOn() && imgLum !== null) { const dim = Number((P.bgImage || {}).dim); L = Math.max(L, imgLum * Math.pow(Number.isFinite(dim) ? Math.min(1.5, Math.max(0, dim)) : 0.6, 2.2)); }
+    return L;
+  }
+  const ink = { card: false, act: false, ly: false }; // true = dark text
+  let contrastTimer = 0;
+  function contrastSoon() { clearTimeout(contrastTimer); contrastTimer = setTimeout(applyContrast, 220); }
+  function applyContrast() {
+    measureImage();
+    const st = P.style || {}, Lbg = backgroundLum();
+    const kind = CARD_BEHIND[st.card] ? st.card : "glass";
+    const behind = (k) => { const [lc, a] = CARD_BEHIND[k] || CARD_BEHIND.glass; return a * lc + (1 - a) * Lbg; };
+    // dark text only when it is clearly the better choice, and back again only when light clearly is (no flicker on a borderline background)
+    const pick = (cur, Yb) => { const light = ratio(0.89, Yb), dark = ratio(0.006, Yb); return cur ? !(light > dark * 1.15) : dark > light * 1.15; };
+    const actKind = st.act && st.act !== "same" && CARD_BEHIND[st.act] ? st.act : kind;
+    const Yc = behind(kind);
+    ink.card = kind === "paper" ? false : pick(ink.card, Yc);
+    ink.act = actKind === "paper" ? false : pick(ink.act, behind(actKind));
+    ink.ly = pick(ink.ly, Lbg);
+    const wrap = $("tilt");
+    wrap.classList.toggle("ink-dark", ink.card);
+    $("activity").classList.toggle("ink-dark", ink.act);
+    $("lyrics").classList.toggle("ink-dark", ink.ly);
+    wrap.style.setProperty("--icon-base", ink.card ? "invert(1)" : "none");
+    // accent colours: one that reads on the page, one that reads on the settings panel, and black or white for text on it
+    const a1 = accent[0], onLight = lumHex(a1) > 0.179;
+    root.style.setProperty("--c1t", readable(a1, Yc, 2.6));
+    root.style.setProperty("--c1p", readable(a1, 0.004, 3));
+    root.style.setProperty("--on-c1", onLight ? "#000" : "#fff");
+    root.style.setProperty("--icon-hover", onLight ? "invert(1)" : "none");
+    // the name: its look is fine unless it would disappear into what is behind it
+    const weak = ratio(lumHex(accent[0]), Yc) < 2.2 || ratio(lumHex(accent[1]), Yc) < 2.2, usesAccent = st.name === "gradient" || st.name === "outline";
+    let fix = "";
+    if (kind !== "paper") { if (ink.card && (!usesAccent || weak)) fix = "dark"; else if (!ink.card && usesAccent && weak) fix = "light"; }
+    wrap.dataset.namefix = fix;
+  }
+  setInterval(() => { if (!document.hidden) applyContrast(); }, 4000); // animated backgrounds change brightness
+
   function applyAll() {
     syncApply();
     // The username is the page's address and the UID comes from the account; neither is a setting.
@@ -1821,6 +1881,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     applyStyle();
     render();
     syncMusic();
+    contrastSoon();
   }
   applyAll();
 
@@ -2208,7 +2269,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ["Clean", "simple, light and professional, like a link page", { accent: ["#4f46e5", "#c7d2fe", "#111827"], background: "gradient", bgs: { gradient: { vignette: 0 } },
       style: { card: "paper", corners: false, avatar: "circle", ring: "none", name: "plain", links: "plain", socials: "square", border: "none", rCard: 18, rBtn: 12, rAv: 50, nameFont: "Inter", bodyFont: "Inter", cursor: "system", intro: "none", enter: "soft", particles: "embers" },
       fx: { scan: false, grain: false, embers: false, tilt: false, trail: false, click: false }, amt: { scan: 0, grain: 0, embers: 0, tilt: 0, glow: 0 } }],
-    ["Gothic", "blackletter, candlelight and falling ash", { accent: ["#b3122b", "#4a0a16", "#e8dcc8"], background: "cathedral", bgs: {},
+    ["Gothic", "blackletter, candlelight and falling ash", { accent: ["#b3122b", "#4a0a16", "#e8dcc8"], background: "smoke", bgs: {},
       style: { card: "gothic", corners: true, avatar: "circle", ring: "solid", name: "plain", links: "outline", socials: "bare", border: "none", rCard: 2, rBtn: 2, rAv: 50, nameFont: "UnifrakturCook", bodyFont: "Cormorant Garamond", cursor: "dagger", intro: "candle", enter: "fade", particles: "ash" },
       fx: { scan: false, grain: true, embers: true, tilt: true, trail: false, click: true }, amt: { scan: 0, grain: 1.2, embers: 0.7, tilt: 0.6, glow: 0.8 } }],
     ["Vaporwave", "retro sunset grid in pink and violet", { accent: ["#ff4fa3", "#7a5cff", "#ffe66d"], background: "grid", bgs: {},
@@ -2381,7 +2442,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ["style.buttons", T_STYLES, ["links:gel", "links:bevel", "links:plain"]],
     ["style.cursor", T_STYLES, ["cursor:heart", "cursor:orb", "cursor:dagger"]],
     ["style.entrance", T_STYLES, ["enter:soft", "enter:pop"]],
-    ["bg", T_STYLES, ["mesh", "gradient", "bubbles", "sparkle", "grid", "cathedral"].map((n) => `bg:${n}`).concat(["embers", "sparkles", "bubbles", "petals", "ash", "hearts"].map((n) => `particles:${n}`))],
+    ["bg", T_STYLES, ["mesh", "gradient", "bubbles", "sparkle", "grid"].map((n) => `bg:${n}`).concat(["embers", "sparkles", "bubbles", "petals", "ash", "hearts"].map((n) => `particles:${n}`))],
     ["music", T_AFTER, ["feat:scsearch"]],
     ["setups", T_STYLES, ["feat:looks"]],
   ];
@@ -3295,6 +3356,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     custom.append(group("Your song", song));
 
     // soundcloud link
+    loadSC().catch(() => {}); // fetch SoundCloud's player script now, so picking a track doesn't wait for it
     const scNote = el("small", "", "Paste the full link to a public SoundCloud track. The whole song plays.");
     const scIn = text(() => P.music.soundcloud, (v) => {
       P.music.soundcloud = v.trim();
