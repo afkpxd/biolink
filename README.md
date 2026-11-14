@@ -98,3 +98,14 @@ Each person then opens Settings → Connections → Steam, pastes their profile 
 - **History:** every Save keeps a compressed copy of that page (the last 40). Settings → History lists them with what changed; Preview shows one in the editor without saving, Revert puts it live (and the version it replaced stays in the list).
 - **Rate limits:** login (6 wrong tries per person per 10 minutes, 30 per address), invite checks and sign-ups, password changes, uploads, SoundCloud and Steam lookups, and saves are all limited per person or address. The counters live in KV with an expiry.
 - **Users page:** the admin controls the public `/users` page (title, line under it, order, list or grid, card style, what to show, pinned and hidden people, colours) from the admin panel.
+
+## Twitch "live now"
+
+When someone's Twitch channel is live, a red "live now" card (title, game, viewers, how long) appears in the activity panel. It uses Twitch's official API, so the site needs a Twitch app: register one at https://dev.twitch.tv/console/apps (category: Website Integration; any redirect URL, e.g. `https://YOUR-DOMAIN`), then:
+
+```bash
+npx wrangler secret put TWITCH_CLIENT_ID
+npx wrangler secret put TWITCH_CLIENT_SECRET
+```
+
+Each person opens Settings → Connections → Twitch, pastes their channel link or name, and turns the switch on. Without the secrets the Twitch section says it isn't switched on.

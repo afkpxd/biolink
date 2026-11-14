@@ -760,6 +760,40 @@ async function api(request, env, ctx, url) {
     } catch (e) { console.error(e); return json({ configured: true, error: "Steam didn't answer. Try again in a moment." }, 502); }
   }
 
+  // Is this page's owner live on Twitch right now (public: visitors ask for it).
+  if (path === "twitch" && read) {
+    if (!env.TWITCH_CLIENT_ID || !env.TWITCH_CLIENT_SECRET) return json({ configured: false });
+    if (!(await exists(page))) return json({ error: "No such page." }, 404);
+    const cfg = (await env.KV.get(keyFor(env, "config", page), "json")) || {};
+    const login = cfg.twitch && cfg.twitch.on ? String(cfg.twitch.login || "").toLowerCase() : "";
+    if (!TW_LOGIN.test(login)) return json({ configured: true, on: false });
+    const ck = new Request(`https://twitch.cache/${login}`), hit = await caches.default.match(ck);
+    if (hit) return hit;
+    let out;
+    try {
+      const st = (await twGet(env, "streams", { user_login: login }))[0];
+      const thumb = st ? String(st.thumbnail_url || "").replace("{width}", "440").replace("{height}", "248") : "";
+      out = { configured: true, on: true, live: !!(st && st.type === "live"), url: `https://twitch.tv/${login}`,
+        ...(st ? { title: String(st.title || "").slice(0, 140), game: String(st.game_name || "").slice(0, 80), viewers: Number(st.viewer_count) || 0, started: String(st.started_at || ""),
+          thumb: /^https:\/\/[a-z0-9.-]+\.jtvnw\.net\/[^\s"'<>]+$/i.test(thumb) ? thumb : "" } : {}) };
+    } catch (e) { console.error(e); return json({ configured: true, on: true, error: true }); }
+    const res = json(out); res.headers.set("cache-control", "public, max-age=60");
+    ctx.waitUntil(caches.default.put(ck, res.clone()));
+    return res;
+  }
+  if (path === "twitch/resolve") {
+    const fail = signedIn();
+    if (fail) return fail;
+    if (!env.TWITCH_CLIENT_ID || !env.TWITCH_CLIENT_SECRET) return json({ configured: false });
+    { const w = await rlWait(env, "twr", me.user, 20); if (w) return tooMany(w); await rlHit(env, "twr", me.user, 600); }
+    const q = String(url.searchParams.get("q") || "").trim(), m = /twitch\.tv\/([a-z0-9_]{3,25})/i.exec(q), login = (m ? m[1] : q.replace(/^@/, "")).toLowerCase();
+    if (!TW_LOGIN.test(login)) return json({ configured: true, error: "Paste your channel link or its name." }, 400);
+    try {
+      const u = (await twGet(env, "users", { login }))[0];
+      return u ? json({ configured: true, login: String(u.login), name: String(u.display_name || u.login).slice(0, 40) }) : json({ configured: true, error: "Couldn't find that Twitch channel." }, 404);
+    } catch (e) { console.error(e); return json({ configured: true, error: "Twitch didn't answer. Try again in a moment." }, 502); }
+  }
+
   // Saved setups: private to the page's owner, so they never travel to visitors.
   if (path === "setups") {
     const fail = mayEdit();
@@ -985,7 +1019,7 @@ function whatChanged(a, b) {
   const sty = (label, keys) => { if (keys.some((k) => diff((a.style || {})[k], (b.style || {})[k]))) out.push(label); };
   top("picture", ["avatar"]); top("name", ["displayName"]); top("tagline and bio", ["tagline", "bio", "location", "timezone"]);
   top("links", ["links", "socials"]); top("colours", ["accent", "colorways"]); top("background", ["background", "bgs", "tune", "bgImage"]);
-  top("effects", ["fx", "amt"]); top("song and lyrics", ["music"]); top("what's shown", ["show"]); top("Discord", ["sync", "discordId", "decoration"]); top("Steam", ["steam"]);
+  top("effects", ["fx", "amt"]); top("song and lyrics", ["music"]); top("what's shown", ["show"]); top("Discord", ["sync", "discordId", "decoration"]); top("Steam", ["steam"]); top("Twitch", ["twitch"]);
   sty("card style", ["card", "corners", "border", "rCard", "rBtn", "rAv", "avatar", "ring", "react"]);
   sty("text style", ["name", "nameFont", "bodyFont", "nameFx", "taglineFx", "bioFx"]);
   sty("buttons", ["links", "socials"]); sty("cursor and particles", ["cursor", "particles"]);
@@ -1045,6 +1079,29 @@ async function steamResolve(env, q) {
   const p = await steamPlayer(env, id);
   return p ? { id, name: String(p.personaname || "").slice(0, 60), isPublic: p.communityvisibilitystate === 3 } : null;
 }
+
+// ── Twitch: is a channel live right now. The official API, signed in as the site's own app ──
+const twApi = (env) => String(env.TWITCH_API || "https://api.twitch.tv/helix").replace(/\/$/, "");
+const twAuth = (env) => String(env.TWITCH_AUTH || "https://id.twitch.tv").replace(/\/$/, "");
+async function twToken(env) {
+  const hit = await env.KV.get("twtoken", "json");
+  if (hit && hit.token && hit.exp > Date.now() + 60_000) return hit.token;
+  const r = await fetch(`${twAuth(env)}/oauth2/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: env.TWITCH_CLIENT_ID, client_secret: env.TWITCH_CLIENT_SECRET, grant_type: "client_credentials" }) });
+  if (!r.ok) throw new Error(`Twitch refused the app login (${r.status})`);
+  const t = await r.json();
+  if (!t || typeof t.access_token !== "string") throw new Error("Twitch sent no token");
+  await env.KV.put("twtoken", JSON.stringify({ token: t.access_token, exp: Date.now() + (Number(t.expires_in) || 3600) * 1000 }), { expirationTtl: 3600 });
+  return t.access_token;
+}
+async function twGet(env, path, params) {
+  const call = async () => fetch(`${twApi(env)}/${path}?${new URLSearchParams(params)}`, { headers: { authorization: `Bearer ${await twToken(env)}`, "client-id": env.TWITCH_CLIENT_ID, accept: "application/json" } });
+  let r = await call();
+  if (r.status === 401) { await env.KV.delete("twtoken"); r = await call(); }
+  if (!r.ok) throw new Error(`Twitch answered ${r.status}`);
+  return ((await r.json()) || {}).data || [];
+}
+const TW_LOGIN = /^[a-z0-9_]{3,25}$/;
 
 // ── backups ──
 // Left out of a backup: logins, sign-in state, tokens and caches. Uploads (songs and pictures) are only included on request.

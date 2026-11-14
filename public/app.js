@@ -20,6 +20,7 @@
     socials: [], links: [], discordId: "",
     decoration: "", // a Discord avatar decoration (only ever set by the sync switch)
     steam: { id: "", name: "", on: false }, // show what is being played on Steam
+    twitch: { login: "", name: "", on: false }, // show when the channel is live on Twitch
     sync: { pfp: false, username: false, presence: false, decoration: false }, // what to copy from a linked Discord account; all off by default
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
       nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", intro: "terminal", particles: "embers", act: "same", nameFx: "glitch", taglineFx: "plain", bioFx: "typed", react: "soft", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
@@ -457,12 +458,14 @@
     $("track-artist").textContent = broken ? sc.error : t ? t.artist : m.track === "off" ? "" : m.artist || "";
     $("track-artist").classList.toggle("bad", !!broken);
     $("enter-text").textContent = P.enterText || "click to enter";
-    const wantSteam = steamWanted();
-    if (!sh.presence) { $("status").hidden = true; if (!wantSteam) $("activity").hidden = true; }
+    const wantSteam = steamWanted(), wantLive = wantSteam || twitchWanted();
+    if (!sh.presence) { $("status").hidden = true; if (!wantLive) $("activity").hidden = true; }
     else if (presenceData) drawActivity();
     else if (P.discordId && presenceTimer === null) loadPresence();
     const sk = wantSteam ? String(P.steam.id) : "";
-    if (sk !== steamKey) { steamKey = sk; loadSteam(); } else if (wantSteam && !sh.presence) drawActivity();
+    if (sk !== steamKey) { steamKey = sk; loadSteam(); } else if (wantLive && !sh.presence) drawActivity();
+    const tk = twitchWanted() ? String(P.twitch.login).toLowerCase() : "";
+    if (tk !== twitchKey) { twitchKey = tk; loadTwitch(); }
   }
 
   function tick() { if (fmt) $("time").textContent = fmt.format(new Date()); }
@@ -576,7 +579,8 @@
   function drawActivity(sample) {
     const d = sample || (P.show.presence ? presenceData : null);
     const steam = !sample && steamWanted() && steamData && steamData.game ? steamData : null;
-    if (!d && !steam) { const b = $("activity"); b.replaceChildren(); b.hidden = true; return; }
+    const live = !sample && twitchWanted() && twitchData && twitchData.live ? twitchData : null;
+    if (!d && !steam && !live) { const b = $("activity"); b.replaceChildren(); b.hidden = true; return; }
     const acts = d && Array.isArray(d.activities) ? d.activities : [];
     // status dot
     if (!sample && d) {
@@ -607,6 +611,11 @@
       else t.append(el("span", "act-elapsed"));
       return t;
     };
+    // being live on Twitch comes first
+    if (live) {
+      const lc = card(`<span class="live-dot"></span><b>live now</b> on Twitch`, live.thumb, "", [live.title || "Streaming", [live.game, `${(live.viewers || 0).toLocaleString()} watching`].filter(Boolean).join(" · ")], live.started ? timer(Date.parse(live.started)) : null);
+      lc.classList.add("act-live"); cards.push(lc);
+    }
     // music on Spotify: "playing <song> on Spotify"
     if (d && d.listening_to_spotify && d.spotify && d.spotify.song) {
       const sp = d.spotify, ts = sp.timestamps || {};
@@ -663,7 +672,7 @@
   async function loadPresence() {
     clearInterval(presenceTimer); presenceTimer = null;
     clearInterval(clockTimer); clockTimer = null;
-    if (!P.discordId || !P.show.presence) { presenceData = null; $("status").hidden = true; if (steamData) drawActivity(); else $("activity").hidden = true; return; }
+    if (!P.discordId || !P.show.presence) { presenceData = null; $("status").hidden = true; if (steamData || twitchData) drawActivity(); else $("activity").hidden = true; return; }
     presenceData = null;
     await pullPresence();
     // Lanyard is asked again every 20 seconds, while the page is in view (examples on another page don't poll).
@@ -684,9 +693,26 @@
   }
   function loadSteam() {
     clearInterval(steamTimer); steamTimer = null;
-    if (!steamWanted() || EMBED) { steamData = null; if (!P.show.presence) $("activity").hidden = true; else drawActivity(); return; }
+    if (!steamWanted() || EMBED) { steamData = null; if (!P.show.presence && !twitchWanted()) $("activity").hidden = true; else drawActivity(); return; }
     pullSteam();
     steamTimer = setInterval(() => { if (!document.hidden) pullSteam(); }, 30000);
+  }
+  // ── Twitch: is the page's owner live right now ──
+  let twitchData = null, twitchTimer = null, twitchKey = "";
+  const twitchWanted = () => !!(P.twitch && P.twitch.on && /^[a-z0-9_]{3,25}$/i.test(String(P.twitch.login || "")));
+  async function pullTwitch() {
+    try {
+      const r = await fetch(`/api/twitch${Q}`);
+      const d = await r.json().catch(() => null);
+      twitchData = d && d.on && !d.error ? d : null;
+      drawActivity();
+    } catch {}
+  }
+  function loadTwitch() {
+    clearInterval(twitchTimer); twitchTimer = null;
+    if (!twitchWanted() || EMBED) { twitchData = null; if (!P.show.presence && !steamWanted()) $("activity").hidden = true; else drawActivity(); return; }
+    pullTwitch();
+    twitchTimer = setInterval(() => { if (!document.hidden) pullTwitch(); }, 60000);
   }
 
   // ── WebGL backgrounds ─────────────────────────────────────
@@ -2644,7 +2670,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   // Each entry: a settings section, when its items were added, and which items ("*" = the whole section). An item is new for
   // someone while it was added after the last time they opened that section; before they have opened it, after their
   // starting point (everybody 6am on 14 Nov 2026 UTC, except the admin, who only gets what came with the new styles).
-  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z", T_SHARE = "2026-11-14T17:40:00Z", T_NEW3 = "2026-11-14T18:30:00Z";
+  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z", T_SHARE = "2026-11-14T17:40:00Z", T_NEW3 = "2026-11-14T21:38:00Z", T_NEW4 = "2026-11-14T21:50:00Z";
   const NAME_FONTS_NEW = ["Syncopate", "Michroma", "Audiowide", "Bungee", "Fredoka", "Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Cinzel", "Cinzel Decorative", "UnifrakturCook", "Pirata One"];
   const TEXT_FONTS_NEW = ["Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Fredoka", "Cormorant Garamond", "IM Fell English", "Cinzel"];
   const NEWS = [
@@ -2669,6 +2695,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ["style.texteffects", T_NEW3, ["*"]],
     ["style.card", T_NEW3, ["react:soft", "react:off", "react:pulse", "react:glow", "react:bounce", "react:border", "react:all"]],
     ["discord", T_NEW3, ["feat:steam"]],
+    ["discord", T_NEW4, ["feat:twitch"]],
     ["history", T_NEW3, ["feat:history"]],
   ];
   const FOLD_ID = { "Colours": "style.colours", "Card": "style.card", "Name": "style.name", "Text font": "style.text", "Buttons": "style.buttons",
@@ -3848,6 +3875,27 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const steamSec = tagFeat(section("Steam", el("p", "muted", "Show the game you are playing on Steam in the activity panel beside your card, only while you are in a game. This needs your Steam game details to be public."),
       pair(steamIn, steamFind), steamNote,
       toggle("Show what I'm playing on Steam", () => stm().on, (v) => (stm().on = v))), "discord", "feat:steam");
+    // Twitch: shows "live now" when your channel is streaming
+    const twt = () => (P.twitch = P.twitch && typeof P.twitch === "object" ? P.twitch : { login: "", name: "", on: false });
+    const twNote = el("small", "", twt().login ? `Using ${twt().name || twt().login}.` : "");
+    const twIn = el("input"); twIn.type = "text"; twIn.placeholder = "twitch.tv/you or your channel name"; twIn.spellcheck = false; twIn.value = twt().login ? twt().name || twt().login : "";
+    const twFind = el("button", "btn", "Find my channel"); twFind.type = "button";
+    const twFindIt = async () => {
+      const q = twIn.value.trim();
+      if (!q) { twNote.className = "bad"; twNote.textContent = "Paste your Twitch channel link or name first."; return; }
+      twNote.className = ""; twNote.textContent = "looking…"; twFind.disabled = true;
+      try {
+        const r = await fetch(`/api/twitch/resolve?q=${encodeURIComponent(q)}`), d = await r.json().catch(() => ({}));
+        if (d.configured === false) { twNote.className = "bad"; twNote.textContent = "Twitch isn't switched on for this site yet: the admin needs to add a Twitch app (see the README)."; return; }
+        if (!r.ok || d.error) { twNote.className = "bad"; twNote.textContent = d.error || "Could not find that channel."; return; }
+        twt().login = d.login; twt().name = d.name; twIn.value = d.name; twNote.className = "good"; twNote.textContent = `Found ${d.name}.`; changed();
+      } catch { twNote.className = "bad"; twNote.textContent = "Network error."; }
+      finally { twFind.disabled = false; }
+    };
+    twFind.addEventListener("click", twFindIt);
+    twIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); twFindIt(); } });
+    const twitchSec = tagFeat(section("Twitch", el("p", "muted", "When your channel is live, a red “live now” card appears in the activity panel beside your card, with the stream's title, game and viewer count."),
+      pair(twIn, twFind), twNote, toggle("Show when I'm live on Twitch", () => twt().on, (v) => (twt().on = v))), "discord", "feat:twitch");
     const discordTab = [];
     if (D === null) {
       discordTab.push(el("p", "muted", "Loading…"));
@@ -3984,7 +4032,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Setup guide", el("p", "muted", "A short walk through name, picture, look and links."), (() => { const b = el("button", "btn", "Run the setup guide"); b.type = "button"; b.addEventListener("click", runWelcome); return b; })()),
     ];
 
-    discordTab.push(steamSec);
+    discordTab.push(twitchSec, steamSec);
     // history: every save of this page, so any moment can be looked at or brought back
     const histList = el("div", "hist"), histNote = el("small", "", "");
     const histBanner = el("div", "hist-banner");
