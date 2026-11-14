@@ -18,7 +18,8 @@
     amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1 },
     show: { uid: true, clock: true, avatar: true, handle: true, bio: true, socials: true, links: true, player: true, enter: true, views: true, presence: true, boot: true, lyrics: true },
     socials: [], links: [], discordId: "",
-    sync: { pfp: false, username: false, presence: false }, // what to copy from a linked Discord account; all off by default
+    decoration: "", // a Discord avatar decoration (only ever set by the sync switch)
+    sync: { pfp: false, username: false, presence: false, decoration: false }, // what to copy from a linked Discord account; all off by default
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
       nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
@@ -212,6 +213,9 @@
     av.className = "avatar"; av.textContent = ""; av.style.backgroundImage = "";
     if (P.avatar) av.style.backgroundImage = `url("${String(P.avatar).replace(/["\\\n\r]/g, "")}")`;
     else { av.classList.add("gen"); av.textContent = display[0]; }
+    const deco = $("avatar-deco");
+    deco.hidden = !(sh.avatar && P.decoration);
+    if (P.decoration) deco.src = P.decoration;
     drawMe();
 
     const handle = [P.username && `@${P.username}`, P.tagline].filter(Boolean).join("  //  ");
@@ -253,7 +257,9 @@
     $("track-artist").textContent = broken ? sc.error : t ? t.artist : m.track === "off" ? "" : m.artist || "";
     $("track-artist").classList.toggle("bad", !!broken);
     $("enter-text").textContent = P.enterText || "click to enter";
-    if (!sh.presence) { $("presence").hidden = true; $("status").hidden = true; }
+    if (!sh.presence) { $("activity").hidden = true; $("status").hidden = true; }
+    else if (presenceData) drawActivity();
+    else if (P.discordId && presenceTimer === null) loadPresence();
   }
 
   function tick() { if (fmt) $("time").textContent = fmt.format(new Date()); }
@@ -327,33 +333,129 @@
   })();
 
   // ── discord presence via Lanyard ──────────────────────────
-  async function loadPresence() {
-    if (!P.discordId || !P.show.presence) { $("presence").hidden = true; $("status").hidden = true; return; }
+  // Lanyard (api.lanyard.rest) publishes a Discord account's status and activities for people who are
+  // in its server. The status dot uses Discord's own indicator shapes; what the person is doing goes
+  // in a panel to the right of the card, which only exists while there is something to show.
+  const LANYARD = "https://api.lanyard.rest/v1/users/";
+  let presenceData = null, presenceTimer = null, clockTimer = null;
+  const STATUS_LABEL = { online: "Online", idle: "Idle", dnd: "Do not disturb", offline: "Offline", streaming: "Streaming" };
+  // Discord's indicators: a plain dot, a crescent for idle, a bar for do-not-disturb, a ring for offline,
+  // a play triangle for streaming, and a phone when the person is only on mobile.
+  function statusIcon(kind, mobile) {
+    const colour = { online: "#23a55a", idle: "#f0b232", dnd: "#f23f43", offline: "#80848e", streaming: "#593695" }[kind] || "#80848e";
+    const cut = (id, shape) => `<mask id="st-${id}"><rect width="20" height="20" fill="#fff"/>${shape}</mask>`;
+    if (mobile && kind !== "offline" && kind !== "streaming") {
+      return `<svg viewBox="0 0 20 20">${cut("ph", '<rect x="6.500" y="4" width="7" height="9.500" rx="1" fill="#000"/><circle cx="10" cy="15.800" r="1" fill="#000"/>')}<rect x="4.500" y="0.500" width="11" height="19" rx="3" fill="${colour}" mask="url(#st-ph)"/></svg>`;
+    }
+    const body = {
+      online: `<circle cx="10" cy="10" r="10" fill="${colour}"/>`,
+      idle: `${cut("idle", '<circle cx="5.500" cy="5.500" r="5.500" fill="#000"/>')}<circle cx="10" cy="10" r="10" fill="${colour}" mask="url(#st-idle)"/>`,
+      dnd: `${cut("dnd", '<rect x="4.500" y="7.500" width="11" height="5" rx="2.500" fill="#000"/>')}<circle cx="10" cy="10" r="10" fill="${colour}" mask="url(#st-dnd)"/>`,
+      offline: `${cut("off", '<circle cx="10" cy="10" r="5" fill="#000"/>')}<circle cx="10" cy="10" r="10" fill="${colour}" mask="url(#st-off)"/>`,
+      streaming: `<circle cx="10" cy="10" r="10" fill="${colour}"/><path d="M7.800 5.800v8.400l6.800-4.200z" fill="#fff"/>`,
+    }[kind] || "";
+    return `<svg viewBox="0 0 20 20">${body}</svg>`;
+  }
+  // The address of an activity's picture, from the way Discord names it.
+  function assetUrl(act, key) {
+    const a = act.assets && act.assets[key];
+    if (typeof a !== "string") return "";
+    if (a.startsWith("mp:external/")) return `https://media.discordapp.net/external/${a.slice(12)}`;
+    if (a.startsWith("mp:")) return `https://media.discordapp.net/${a.slice(3)}`;
+    if (a.startsWith("spotify:")) return `https://i.scdn.co/image/${a.slice(8)}`;
+    if (/^\d+$/.test(a) && act.application_id) return `https://cdn.discordapp.com/app-assets/${act.application_id}/${a}.png`;
+    return "";
+  }
+  const clockText = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60; return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`; };
+  const VERB = { 0: "playing", 1: "streaming", 2: "listening to", 3: "watching", 5: "competing in" };
+
+  function drawActivity() {
+    const d = presenceData;
+    if (!d || !P.show.presence) return;
+    const acts = Array.isArray(d.activities) ? d.activities : [];
+    // status dot
+    const st = $("status");
+    const streaming = acts.some((a) => a.type === 1);
+    const kind = streaming ? "streaming" : d.discord_status || "offline";
+    const mobile = !!d.active_on_mobile && !d.active_on_desktop && !d.active_on_web;
+    st.hidden = false; st.className = `status ${kind}`; st.innerHTML = statusIcon(kind, mobile);
+    st.title = `${STATUS_LABEL[kind] || "Offline"}${mobile ? " on mobile" : ""}`;
+    // the panel
+    const box = $("activity"), cards = [];
+    const line = (cls, text) => el("span", cls, text);
+    const card = (head, art, small, lines, timing) => {
+      const c = el("div", "act"), h = el("div", "act-head"), body = el("div", "act-body");
+      h.innerHTML = head; // built from text we escape below
+      if (art) { const w = el("div", "act-art"), i = new Image(); i.alt = ""; i.src = art; i.onerror = () => w.remove(); w.append(i);
+        if (small) { const sm = new Image(); sm.alt = ""; sm.className = "act-small"; sm.src = small; sm.onerror = () => sm.remove(); w.append(sm); } body.append(w); }
+      const t = el("div", "act-text"); lines.filter(Boolean).forEach((x, i) => t.append(line(i ? "dim" : "main", x)));
+      body.append(t); c.append(h, body); if (timing) c.append(timing);
+      return c;
+    };
+    const esc = (v) => String(v).replace(/[&<>"]/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[m]));
+    const timer = (start, end) => {
+      const t = el("div", "act-time");
+      t.dataset.start = start || ""; t.dataset.end = end || "";
+      if (end) { const bar = el("div", "act-bar"); bar.append(el("i")); const nums = el("div", "act-nums"); nums.append(el("span"), el("span")); t.append(bar, nums); }
+      else t.append(el("span", "act-elapsed"));
+      return t;
+    };
+    // custom status
+    const custom = acts.find((a) => a.type === 4);
+    if (custom && (custom.state || (custom.emoji && custom.emoji.name))) {
+      const c = el("div", "act custom");
+      if (custom.emoji && custom.emoji.id) { const i = new Image(); i.alt = custom.emoji.name || ""; i.src = `https://cdn.discordapp.com/emojis/${custom.emoji.id}.${custom.emoji.animated ? "gif" : "png"}?size=48`; i.className = "act-emoji"; c.append(i); }
+      else if (custom.emoji && custom.emoji.name) c.append(el("span", "act-emoji", custom.emoji.name));
+      if (custom.state) c.append(el("span", "main", custom.state));
+      cards.push(c);
+    }
+    // music on Spotify: "playing <song> on Spotify"
+    if (d.listening_to_spotify && d.spotify && d.spotify.song) {
+      const sp = d.spotify, ts = sp.timestamps || {};
+      cards.push(card(`playing <b>${esc(sp.song)}</b> on Spotify`, sp.album_art_url, "", [`by ${(sp.artist || "").replace(/;/g, ",")}`, sp.album ? `on ${sp.album}` : ""], timer(ts.start, ts.end)));
+    }
+    // everything else they are doing
+    acts.filter((a) => a.type !== 4 && !(a.id === "spotify:1" || (a.type === 2 && a.name === "Spotify"))).slice(0, 2).forEach((a) => {
+      const ts = a.timestamps || {};
+      cards.push(card(`${VERB[a.type] || "playing"} <b>${esc(a.name || "")}</b>`, assetUrl(a, "large_image"), assetUrl(a, "small_image"), [a.details, a.state], ts.start || ts.end ? timer(ts.start, ts.end) : null));
+    });
+    box.replaceChildren(...cards);
+    box.hidden = cards.length === 0;
+    tickActivity();
+    if (cards.length && clockTimer === null) clockTimer = setInterval(tickActivity, 1000);
+    if (!cards.length && clockTimer !== null) { clearInterval(clockTimer); clockTimer = null; }
+  }
+  // Keeps the elapsed clocks and the song's progress bar moving between refreshes.
+  function tickActivity() {
+    const now = Date.now();
+    document.querySelectorAll("#activity .act-time").forEach((t) => {
+      const start = Number(t.dataset.start) || 0, end = Number(t.dataset.end) || 0;
+      if (end) {
+        const total = end - start, at = Math.min(total, Math.max(0, now - start));
+        t.querySelector("i").style.width = `${total ? (at / total) * 100 : 0}%`;
+        const n = t.querySelectorAll(".act-nums span"); n[0].textContent = clockText(at); n[1].textContent = clockText(total);
+      } else if (start) t.querySelector(".act-elapsed").textContent = `${clockText(now - start)} elapsed`;
+    });
+  }
+  async function pullPresence() {
     try {
-      const r = await fetch(`https://api.lanyard.rest/v1/users/${encodeURIComponent(P.discordId)}`);
+      const r = await fetch(LANYARD + encodeURIComponent(P.discordId));
       const { data } = await r.json();
       if (!data) return;
-      const st = $("status");
-      st.hidden = false;
-      st.className = `status ${data.discord_status}`;
-      const act = data.listening_to_spotify
-        ? { title: data.spotify.song, sub: `by ${data.spotify.artist}`, img: data.spotify.album_art_url }
-        : (data.activities || []).filter((a) => a.type !== 4).map((a) => ({
-            title: a.name,
-            sub: a.details || a.state || "",
-            img: a.assets?.large_image && a.application_id && !a.assets.large_image.includes(":")
-              ? `https://cdn.discordapp.com/app-assets/${a.application_id}/${a.assets.large_image}.png` : "",
-          }))[0];
-      $("presence").hidden = !act;
-      if (act) {
-        $("presence-title").textContent = act.title;
-        $("presence-sub").textContent = act.sub;
-        $("presence-img").hidden = !act.img;
-        if (act.img) $("presence-img").src = act.img;
-      }
+      presenceData = data;
+      drawActivity();
     } catch {}
   }
-  setInterval(loadPresence, 30000);
+  async function loadPresence() {
+    clearInterval(presenceTimer); presenceTimer = null;
+    clearInterval(clockTimer); clockTimer = null;
+    if (!P.discordId || !P.show.presence) { presenceData = null; $("activity").hidden = true; $("status").hidden = true; return; }
+    presenceData = null;
+    await pullPresence();
+    // Lanyard is asked again every 20 seconds, while the page is in view (examples on another page don't poll).
+    if (!EMBED) presenceTimer = setInterval(() => { if (!document.hidden && P.discordId) pullPresence(); }, 20000);
+    else presenceTimer = 0;
+  }
 
   // ── WebGL backgrounds ─────────────────────────────────────
   const mouse = { x: 0.5, y: 0.5, sx: 0.5, sy: 0.5 };
@@ -1313,6 +1415,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     };
     put("avatar", d && d.avatar, !!(s.pfp && d && d.avatar));
     put("displayName", d && d.name, !!(s.username && d && d.name));
+    put("decoration", d && d.decoration, !!(s.decoration && d && d.decoration));
     put("discordId", d && (s.presence ? d.id : ""), !!(d && d.linked && (s.presence ? d.id : true)));
     if (!Object.keys(own).length) delete P._own;
     if (!publicOnly && P.discordId !== lastPresenceId) { lastPresenceId = P.discordId; loadPresence(); }
@@ -1647,6 +1750,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       if (av) { const k = Math.max((r * 2) / av.width, (r * 2) / av.height); x.drawImage(av, ax - (av.width * k) / 2, ay - (av.height * k) / 2, av.width * k, av.height * k); }
       else { x.fillStyle = c1; x.font = '700 70px "Space Grotesk", sans-serif'; x.textAlign = "center"; x.fillText(name[0], ax, ay + 4); }
       x.restore();
+      if (P.decoration) { const dec = await loadImage(P.decoration); if (dec) x.drawImage(dec, ax - r * 1.2, ay - r * 1.2, r * 2.4, r * 2.4); }
       top = ay + r + 26;
     } else top += 40;
     // name, shrunk to fit
@@ -2330,7 +2434,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
 
     // what is shown
     const cardNames = [["uid", "UID tag"], ["views", "View count"], ["clock", "Location + clock"], ["avatar", "Picture"], ["handle", "@handle line"],
-      ["bio", "Bio"], ["presence", "Discord presence"], ["socials", "Social icons"], ["links", "Link buttons"],
+      ["bio", "Bio"], ["presence", "Discord status and activity"], ["socials", "Social icons"], ["links", "Link buttons"],
       ["player", "Music player"], ["lyrics", "Lyrics"]];
     const grid = el("div", "toggles");
     cardNames.forEach(([k, label]) => grid.append(toggle(label, () => P.show[k], (v) => (P.show[k] = v))));
@@ -2635,9 +2739,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const dMsg = el("small", "", discordNote ? ({ ok: "Linked. Choose what to use below.", cancelled: "Linking was cancelled.", expired: "That link attempt expired. Try again.", "wrong-account": "You were logged in as someone else. Try again.", failed: "Discord refused or something went wrong. Try again." }[discordNote] || discordNote) : "");
     if (discordNote === "ok") dMsg.className = "good";
     discordNote = "";
-    const syncBox = () => P.sync || (P.sync = { pfp: false, username: false, presence: false });
-    const syncToggle = (label, key, hint) => {
+    const syncBox = () => P.sync || (P.sync = { pfp: false, username: false, presence: false, decoration: false });
+    const syncToggle = (label, key, hint, disabled) => {
       const t = toggle(label, () => !!syncBox()[key], (v) => { syncBox()[key] = v; setTimeout(buildSettings, 0); });
+      if (disabled) t.querySelector("input").disabled = true;
       const w = el("div", "sync-row"); w.append(t, el("small", "", hint));
       return w;
     };
@@ -2672,7 +2777,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       unlink.addEventListener("click", async () => {
         if (!confirm("Unlink Discord? The copied picture, name and status go back to your own, and the suggested links stop.")) return;
         const r = await api(`/api/discord/unlink${Q}`, "POST");
-        if (r.ok) { P.sync = { pfp: false, username: false, presence: false }; await loadDiscord(); changed(); buildSettings(); }
+        if (r.ok) { P.sync = { pfp: false, username: false, presence: false, decoration: false }; await loadDiscord(); changed(); buildSettings(); }
         else dMsg.textContent = (await r.json().catch(() => ({}))).error || "Could not unlink.";
       });
       const acts = pair(refresh, unlink);
@@ -2681,7 +2786,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         section("What to use from Discord", el("p", "muted", "Each one is separate and off until you switch it on. Switching one off puts your own back."),
           syncToggle("Use my Discord profile picture", "pfp", "Follows your Discord picture, GIFs included, and updates when you change it (within about an hour)."),
           syncToggle("Use my Discord username as my name", "username", "Your Discord display name replaces the name on your card."),
-          syncToggle("Show my live Discord status", "presence", "What you're playing or listening to. This needs you to be in discord.gg/lanyard, which is what supplies the status."),
+          syncToggle("Use my Discord avatar decoration", "decoration", D.decoration ? "The animated frame around your Discord picture, drawn around yours here." : "You don't have an avatar decoration on Discord, so there is nothing to copy.", !D.decoration),
+          syncToggle("Show my live Discord status", "presence", "Your online status dot and, in a panel beside your card, what you're playing or listening to. This needs you to be in discord.gg/lanyard, which is what supplies it."),
         ),
         el("p", "muted", "Only your public Discord profile is read (name, picture and connections you've made public). Tokens stay on the server."),
       );

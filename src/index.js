@@ -111,6 +111,7 @@ const dAuthorize = (env) => env.DISCORD_AUTHORIZE || "https://discord.com/oauth2
 const dCdn = (env) => String(env.DISCORD_CDN || "https://cdn.discordapp.com").replace(/\/$/, "");
 const discordReady = (env) => !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
 const avatarUrl = (user, rec) => `/api/discord/avatar?u=${user}&v=${rec.avatar || "d"}`;
+const decorationUrl = (user, rec) => (rec.decoration ? `/api/discord/decoration?u=${user}&v=${rec.decoration}` : "");
 
 // Public connections that turn into a link button, with the address each one points at.
 const hostName = /^[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -161,6 +162,8 @@ async function discordProfile(env, access) {
   return {
     id: String(u.id), username: String(u.username || "").slice(0, 40), name: String(u.global_name || u.username || "").slice(0, 60),
     avatar: typeof u.avatar === "string" && /^(a_)?[a-f0-9]{16,40}$/i.test(u.avatar) ? u.avatar : "", connections: suggestions(conns),
+    // The animated frame some people put around their picture (a Discord Nitro / shop item).
+    decoration: u.avatar_decoration_data && typeof u.avatar_decoration_data.asset === "string" && /^[\w-]{3,80}$/.test(u.avatar_decoration_data.asset) ? u.avatar_decoration_data.asset : "",
   };
 }
 // Updates the stored profile from Discord. At most one attempt an hour per person, whatever the outcome.
@@ -195,6 +198,7 @@ async function publicDiscord(env, ctx, user, cfg) {
   if (sync.presence) out.id = rec.id;
   if (sync.username && rec.name) out.name = rec.name;
   if (sync.pfp) out.avatar = avatarUrl(user, rec);
+  if (sync.decoration && rec.decoration) out.decoration = decorationUrl(user, rec);
   return out;
 }
 // The saved settings with the synced name and picture applied, for link previews and the /users list.
@@ -340,6 +344,16 @@ async function api(request, env, ctx, url) {
     // Served from here so the page can draw it (link previews) and the address never changes shape.
     return new Response(method === "HEAD" ? null : up.body, { headers: { "content-type": up.headers.get("content-type") || "image/png", "cache-control": cfg.sync && cfg.sync.pfp ? "public, max-age=3600" : "private, max-age=300" } });
   }
+  if (path === "discord/decoration" && read) {
+    const rec = await env.KV.get(`discord:${page}`, "json");
+    const cfg = (await env.KV.get(keyFor(env, "config", page), "json")) || {};
+    const owner = !!me && (me.admin || me.user === page);
+    if (!rec || !rec.decoration || (!(cfg.sync && cfg.sync.decoration) && !owner)) return json({ error: "No decoration." }, 404);
+    // passthrough keeps the animation of animated decorations
+    const up = await fetch(`${dCdn(env)}/avatar-decoration-presets/${rec.decoration}.png?size=240&passthrough=true`);
+    if (!up.ok) return json({ error: "Discord has no decoration." }, 502);
+    return new Response(method === "HEAD" ? null : up.body, { headers: { "content-type": up.headers.get("content-type") || "image/png", "cache-control": cfg.sync && cfg.sync.decoration ? "public, max-age=3600" : "private, max-age=300" } });
+  }
   if (path === "discord/start" && read) {
     if (!me) return new Response(null, { status: 302, headers: { location: "/" } });
     if (!discordReady(env)) return json({ error: "Discord login is not set up on this site yet." }, 503);
@@ -373,7 +387,7 @@ async function api(request, env, ctx, url) {
       const rec = await env.KV.get(`discord:${page}`, "json");
       const base = { configured: discordReady(env), canLink: me.user === page, linked: !!rec };
       if (!rec) return json(base);
-      return json({ ...base, id: rec.id, username: rec.username, name: rec.name, avatar: avatarUrl(page, rec), connections: rec.connections || [], refreshedAt: rec.refreshedAt || 0, error: rec.error || "" });
+      return json({ ...base, id: rec.id, username: rec.username, name: rec.name, avatar: avatarUrl(page, rec), decoration: decorationUrl(page, rec), connections: rec.connections || [], refreshedAt: rec.refreshedAt || 0, error: rec.error || "" });
     }
     if (path === "discord/unlink" && method === "POST") {
       if (me.user !== page && !me.admin) return json({ error: "Only the owner can unlink Discord." }, 403);
@@ -506,7 +520,7 @@ async function api(request, env, ctx, url) {
       const keep = { ...b.value, ...(await identity(env, page)) };
       delete keep.discord; delete keep._own;
       const sy = keep.sync && typeof keep.sync === "object" ? keep.sync : {};
-      keep.sync = { pfp: !!sy.pfp, username: !!sy.username, presence: !!sy.presence };
+      keep.sync = { pfp: !!sy.pfp, username: !!sy.username, presence: !!sy.presence, decoration: !!sy.decoration };
       await env.KV.put(keyFor(env, "config", page), JSON.stringify(keep));
       ctx.waitUntil(sweep(env));
       return json({ ok: true });

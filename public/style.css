@@ -158,12 +158,11 @@ body.entered .card-wrap {
 }
 .avatar.gen { background: radial-gradient(circle at 30% 25%, var(--c1), #2a0008 60%, #000); text-shadow: 0 0 18px var(--c1); }
 .status {
-  position: absolute; right: 4px; bottom: 4px; width: 20px; height: 20px; border-radius: 50%;
-  border: 4px solid #050505; background: #747f8d;
+  position: absolute; right: -2px; bottom: -2px; width: 28px; height: 28px; border-radius: 50%; z-index: 4;
+  display: grid; place-items: center; background: #050505; box-shadow: 0 0 0 2px #050505;
 }
-.status.online { background: #23a55a; box-shadow: 0 0 12px #23a55a; }
-.status.idle { background: #f0b232; }
-.status.dnd { background: #f23f43; }
+.status svg { width: 17px; height: 17px; display: block; }
+.avatar-deco { position: absolute; inset: -11px; width: calc(100% + 22px); height: calc(100% + 22px); max-width: none; object-fit: contain; pointer-events: none; z-index: 3; }
 
 /* ── name ───────────────────────────────────── */
 .name {
@@ -196,14 +195,6 @@ body.entered .card-wrap {
 .caret { display: inline-block; width: 8px; height: 1em; margin-left: 2px; background: var(--c1); vertical-align: -2px; animation: blink .9s steps(1) infinite; }
 
 /* ── discord presence ───────────────────────── */
-.presence {
-  display: flex; align-items: center; gap: 10px; text-align: left;
-  margin-top: 14px; padding: 10px 12px; border-radius: var(--r-btn, 2px);
-  background: rgba(255, 255, 255, .03); border: 1px solid var(--line); border-left: 2px solid var(--c1); font-size: 12px;
-}
-.presence img { width: 38px; height: 38px; object-fit: cover; }
-.presence b { display: block; }
-.presence span { color: var(--dim); font-size: 11px; }
 
 /* ── socials + links ────────────────────────── */
 .socials { display: flex; justify-content: center; gap: 8px; margin: 16px 0 14px; flex-wrap: wrap; transform: translateZ(24px); }
@@ -826,3 +817,36 @@ body.playing #mini-btn .on { display: block; }
 .dwho b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dwho span { font-size: 10.5px; color: var(--dim); overflow-wrap: anywhere; }
 #panel small.good { color: #4ade80; }
+
+/* Discord activity: a panel to the right of the card, only there while there is something to show */
+#activity {
+  position: absolute; z-index: 2; left: calc(50% + 254px); top: 50%; translate: 0 -50%;
+  width: min(320px, calc(50vw - 276px)); display: grid; gap: 10px; pointer-events: none;
+  opacity: 0; transition: opacity .6s ease .45s;
+}
+body.entered #activity { opacity: 1; }
+.act {
+  padding: 12px 14px; background: var(--glass); border: 1px solid var(--line); border-left: 3px solid var(--c1);
+  border-radius: var(--r-btn, 2px); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 20px 50px -20px #000; animation: fadeup .4s ease; display: grid; gap: 10px; text-align: left;
+}
+.act-head { font-size: 11px; color: var(--dim); line-height: 1.4; }
+.act-head b { color: var(--text); font-weight: 800; }
+.act-body { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.act-art { position: relative; width: 64px; height: 64px; flex: none; }
+.act-art img:first-child { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: calc(var(--r-btn, 2px) + 2px); background: #111; }
+.act-small { position: absolute; right: -6px; bottom: -6px; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #050505; object-fit: cover; background: #111; }
+.act-text { min-width: 0; display: grid; gap: 2px; }
+.act-text .main { font-size: 13px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-text .dim { font-size: 11.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-time { display: grid; gap: 4px; }
+.act-bar { height: 4px; background: rgba(255, 255, 255, .12); overflow: hidden; border-radius: 2px; }
+.act-bar i { display: block; height: 100%; width: 0; background: var(--c1); transition: width 1s linear; }
+.act-nums { display: flex; justify-content: space-between; font-size: 10px; color: var(--dim); }
+.act-elapsed { font-size: 10.5px; color: var(--dim); }
+.act.custom { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+.act.custom .main { font-size: 13px; font-weight: 700; }
+.act-emoji { width: 22px; height: 22px; font-size: 20px; line-height: 22px; flex: none; }
+@media (max-width: 1040px) {
+  #activity { position: relative; left: auto; top: auto; translate: none; width: min(460px, 100%); margin-top: 14px; }
+}

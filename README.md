@@ -42,7 +42,7 @@ Move the mouse to the bottom-right corner to reveal the gear, then log in. Chang
 
 ## Discord
 
-Each user can link their Discord account (gear → Discord) and then choose, one switch each and all off by default, to copy their **profile picture**, their **username** and their **live status** onto their page. Their public Discord connections (GitHub, Twitch, YouTube…) also show up on the Links tab as suggested link buttons, each with its own switch. Live status still comes from [Lanyard](https://discord.gg/lanyard), so the person must be in that server.
+Each user can link their Discord account (gear → Discord) and then choose, one switch each and all off by default, to copy their **profile picture**, their **username** and their **live status** onto their page. Their **avatar decoration** can be copied too (its own switch). The status dot uses Discord's own indicator shapes, and what they are playing or listening to appears in a panel beside the card, only while there is something to show (Spotify reads as "playing [song] on Spotify"). Their public Discord connections (GitHub, Twitch, YouTube…) also show up on the Links tab as suggested link buttons, each with its own switch. Live status still comes from [Lanyard](https://discord.gg/lanyard), so the person must be in that server.
 
 The site needs a Discord application for the login. Once, as the owner:
 
