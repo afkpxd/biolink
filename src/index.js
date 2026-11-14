@@ -262,16 +262,41 @@ async function listPeople(env) {
   }))).filter((p) => p.uid).sort((a, b) => a.uid - b.uid);
 }
 const pageLink = (env, origin, user) => `${origin}/${user === adminName(env) ? "" : user}`;
-async function pageEmbed(env, origin, person) {
+// A person's page as a Discord message: their picture and name, a line or two of bio, a few facts, their
+// links, the preview picture, and buttons that open the page and their first few links.
+async function pageCard(env, origin, person, mine) {
   const { username: user, name, uid, cfg } = person;
-  const v = await env.KV.get(`previewv:${user}`);
+  const admin = adminName(env), host = new URL(origin).host;
+  const link = pageLink(env, origin, user);
+  const clean = (v, n) => String(v || "").replace(/[\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+  const md = (v) => clean(v, 80).replace(/([\\`*_~|>\[\]()])/g, "\\$1"); // text that can sit inside markdown without being read as markdown
+  const absolute = (u) => (typeof u === "string" && u.startsWith("/") && !u.startsWith("//") ? origin + u : typeof u === "string" && /^https?:\/\/[^\s]{1,480}$/.test(u) ? u : "");
+  const web = (u) => { try { const x = new URL(u); return x.protocol === "https:" || x.protocol === "http:" ? x.href : ""; } catch { return ""; } };
+  const [v, views, rec] = await Promise.all([
+    env.KV.get(`previewv:${user}`), env.KV.get(keyFor(env, "views", user)), user === admin ? null : env.KV.get(`user:${user}`, "json"),
+  ]);
   const colour = Array.isArray(cfg.accent) && /^#[0-9a-f]{6}$/i.test(cfg.accent[0]) ? parseInt(cfg.accent[0].slice(1), 16) : 0xcbd5e1;
-  const embed = { title: name, url: pageLink(env, origin, user), description: `@${user}`, color: colour, footer: { text: `UID ${uid}` } };
+  const avatar = absolute(cfg.avatar);
+  const bio = (Array.isArray(cfg.bio) ? cfg.bio : []).map((x) => clean(x, 160)).filter(Boolean).slice(0, 3).map((x) => `> ${x}`).join("\n");
+  const tag = clean(cfg.tagline, 120);
+  const fields = [{ name: "UID", value: `#${uid}`, inline: true }, { name: "Views", value: Number(views || 0).toLocaleString("en-US"), inline: true }];
+  if (rec && rec.created) fields.push({ name: "Joined", value: `<t:${Math.floor(rec.created / 1000)}:D>`, inline: true });
+  else if (user === admin) fields.push({ name: "Role", value: "Owner", inline: true });
+  const place = clean(cfg.location, 60);
+  if (place) fields.push({ name: "Location", value: md(place), inline: true });
+  const links = (Array.isArray(cfg.links) ? cfg.links : []).map((l) => ({ title: clean(l && l.title, 40), url: web(l && l.url) })).filter((l) => l.title && l.url && l.url.length <= 512);
+  if (links.length) fields.push({ name: "Links", value: links.slice(0, 6).map((l) => `[${md(l.title)}](<${l.url}>)`).join("  ·  ").slice(0, 1024), inline: false });
+  const embed = {
+    author: { name: `@${user}`, url: link, ...(avatar ? { icon_url: avatar } : {}) },
+    title: clean(name, 120) || user, url: link, color: colour,
+    description: [tag ? `*${md(tag)}*` : "", bio].filter(Boolean).join("\n") || undefined,
+    fields, footer: { text: mine ? `${host}/${user === admin ? "" : user} · only you can see this` : `${host}${user === admin ? "" : "/" + user}` },
+  };
   if (v) embed.image = { url: `${origin}/api/preview?u=${user}&v=${v}` };
-  const av = typeof cfg.avatar === "string" ? cfg.avatar : "";
-  if (av.startsWith("/") && !av.startsWith("//")) embed.thumbnail = { url: origin + av };
-  else if (av.startsWith("https://")) embed.thumbnail = { url: av };
-  return embed;
+  if (avatar) embed.thumbnail = { url: avatar };
+  // Buttons: open the page, then up to four of their own links.
+  const buttons = [{ type: 2, style: 5, label: "Open page", url: link }, ...links.slice(0, 4).map((l) => ({ type: 2, style: 5, label: l.title.slice(0, 80), url: l.url }))];
+  return { embeds: [embed], components: [{ type: 1, components: buttons }] };
 }
 const say = (data, hidden) => ({ type: 4, data: { allowed_mentions: { parse: [] }, ...(hidden ? { flags: 64 } : {}), ...data } });
 async function runCommand(env, origin, it) {
@@ -285,7 +310,7 @@ async function runCommand(env, origin, it) {
   if (data.name === "page") {
     const want = String(opt("user") || "").trim().toLowerCase().replace(/^@/, "");
     const person = (await listPeople(env)).find((p) => p.username === want);
-    return person ? say({ embeds: [await pageEmbed(env, origin, person)] }) : say({ content: `There is no page for @${want.slice(0, 40)}.` }, true);
+    return person ? say(await pageCard(env, origin, person)) : say({ content: `There is no page for @${want.slice(0, 40)}.` }, true);
   }
   if (data.name === "users") {
     const people = await listPeople(env);
@@ -304,7 +329,7 @@ async function runCommand(env, origin, it) {
     let user = "";
     for (const k of keys) { const rec = await env.KV.get(k.name, "json"); if (rec && who && rec.id === who) { user = k.name.slice(8); break; } }
     const person = user ? (await listPeople(env)).find((p) => p.username === user) : null;
-    return person ? say({ embeds: [await pageEmbed(env, origin, person)] }, true)
+    return person ? say(await pageCard(env, origin, person, true), true)
       : say({ content: `Your Discord isn't linked to a page. Log in at ${origin}, open the gear, then the Discord tab, and press Link my Discord.` }, true);
   }
   if (data.name === "invite") {
