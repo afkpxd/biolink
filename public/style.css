@@ -816,3 +816,13 @@ body.playing #mini-btn .on { display: block; }
 /* while the admin draws someone else's previews, the page behind the panel is hidden */
 .rendering #stage, .rendering #lyrics, .rendering #bgimg, .rendering .grain, .rendering .scan { visibility: hidden; }
 .rendering #bg { opacity: 0; }
+
+/* Discord tab */
+.toggles.single { grid-template-columns: 1fr; }
+.sync-row { display: grid; gap: 5px; }
+.dcard { display: flex; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, .03); }
+.dpic { width: 48px; height: 48px; flex: none; border-radius: 50%; background: #111 center / cover no-repeat; }
+.dwho { min-width: 0; display: grid; gap: 2px; }
+.dwho b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dwho span { font-size: 10.5px; color: var(--dim); overflow-wrap: anywhere; }
+#panel small.good { color: #4ade80; }

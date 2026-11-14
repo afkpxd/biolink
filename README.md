@@ -39,3 +39,20 @@ Move the mouse to the bottom-right corner to reveal the gear, then log in. Chang
 
 - `src/index.js` — the worker (pages, accounts, settings, uploads, lyrics lookup)
 - `public/` — the page itself
+
+## Discord
+
+Each user can link their Discord account (gear → Discord) and then choose, one switch each and all off by default, to copy their **profile picture**, their **username** and their **live status** onto their page. Their public Discord connections (GitHub, Twitch, YouTube…) also show up on the Links tab as suggested link buttons, each with its own switch. Live status still comes from [Lanyard](https://discord.gg/lanyard), so the person must be in that server.
+
+The site needs a Discord application for the login. Once, as the owner:
+
+1. Go to https://discord.com/developers/applications and make a **New Application**.
+2. OAuth2 → **Redirects**: add `https://YOUR-DOMAIN/api/discord/callback` (add one for every address the site is used on, e.g. the workers.dev one too).
+3. Put the **Client ID** in `wrangler.jsonc` as `DISCORD_CLIENT_ID`, and the **Client Secret** in a secret:
+
+   ```bash
+   npx wrangler secret put DISCORD_CLIENT_SECRET
+   npm run deploy
+   ```
+
+Until both are set, the Discord tab says login isn't set up. Only the read-only `identify` and `connections` permissions are asked for. The login tokens are kept on the server and never sent to a browser, and the profile is refreshed from Discord at most once an hour.

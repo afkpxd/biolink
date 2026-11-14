@@ -18,6 +18,7 @@
     amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1 },
     show: { uid: true, clock: true, avatar: true, handle: true, bio: true, socials: true, links: true, player: true, enter: true, views: true, presence: true, boot: true, lyrics: true },
     socials: [], links: [], discordId: "",
+    sync: { pfp: false, username: false, presence: false }, // what to copy from a linked Discord account; all off by default
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
       nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
@@ -1291,7 +1292,41 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     grad.addColorStop(0, accent[2]); grad.addColorStop(0.5, accent[0]); grad.addColorStop(1, accent[2]);
     bg.colors();
   }
+  // The owner's full Discord details (including suggested links), loaded once they are known to be the owner.
+  let discordFull = null, lastPresenceId = null;
+  async function loadDiscord() {
+    try {
+      const r = await fetch(`/api/discord${Q}`);
+      discordFull = r.ok ? await r.json() : {};
+    } catch { discordFull = {}; }
+    applyAll();
+  }
+  // Copies the switched-on Discord details over the page's own picture, name and status. The page's own
+  // values are set aside in P._own and put back when a switch goes off, or before anything is saved.
+  function syncApply(publicOnly) {
+    const owner = !publicOnly && !!me.user && !me.mustChange && (me.admin || me.user === pageName);
+    const d = (owner && discordFull && discordFull.linked ? discordFull : null) || P.discord || null, s = P.sync || {};
+    const own = P._own || (P._own = {});
+    const put = (key, value, active) => {
+      if (active) { if (!(key in own)) own[key] = P[key]; P[key] = value; }
+      else if (key in own) { P[key] = own[key]; delete own[key]; }
+    };
+    put("avatar", d && d.avatar, !!(s.pfp && d && d.avatar));
+    put("displayName", d && d.name, !!(s.username && d && d.name));
+    put("discordId", d && (s.presence ? d.id : ""), !!(d && d.linked && (s.presence ? d.id : true)));
+    if (!Object.keys(own).length) delete P._own;
+    if (!publicOnly && P.discordId !== lastPresenceId) { lastPresenceId = P.discordId; loadPresence(); }
+  }
+  // The page as it should be stored: own picture, name and Discord ID back in place, nothing copied from Discord.
+  function ownP() {
+    const o = clone(P);
+    if (o._own) Object.assign(o, o._own);
+    delete o._own; delete o.discord;
+    return o;
+  }
+
   function applyAll() {
+    syncApply();
     // The username is the page's address and the UID comes from the account; neither is a setting.
     P.username = pageName;
     if (pageUid !== null) P.uid = pageUid;
@@ -1547,6 +1582,12 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     me = d; drawMe();
     if (location.hash === "#welcome" && mayEdit()) { await remote; runWelcome(); }
     await remote; await sleep(2500); // let the saved settings and the background settle first
+    if (mayEdit()) loadDiscord();
+    if (mayEdit() && /^#discord=/.test(location.hash)) {
+      discordNote = decodeURIComponent(location.hash.slice(9));
+      history.replaceState(null, "", location.pathname);
+      activeTab = "discord"; await remote; openPanel();
+    }
     if (mayEdit() && (await previewMissing())) savePreview();
   }).catch(() => {});
   async function logout() {
@@ -1674,6 +1715,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     try {
       P = fromSaved(d.config, baseFor(name));
       P.username = name; if (typeof d.config.uid === "string") P.uid = d.config.uid;
+      syncApply(true); // their synced picture and name, from what the page publishes
       applyTheme(); bg.set(P.background);
       for (const k of PREVIEW_KINDS) await putPreview(k, name);
     } finally {
@@ -2002,7 +2044,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         if (step < STEPS.length - 1) { step++; draw(); return; }
         msg.textContent = "saving…"; msg.className = "status-line";
         try {
-          const r = await api(`/api/config${Q}`, "PUT", P);
+          const r = await api(`/api/config${Q}`, "PUT", ownP());
           if (!r.ok) { msg.textContent = (await r.json().catch(() => ({}))).error || "Could not save."; msg.className = "status-line bad"; return; }
           dirty = false; savePreview();
           history.replaceState(null, "", location.pathname);
@@ -2210,7 +2252,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     draw();
   }
 
-  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["bg", "Background"], ["music", "Music"], ["setups", "Setups"], ["account", "Account"]];
+  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["bg", "Background"], ["music", "Music"], ["discord", "Discord"], ["setups", "Setups"], ["account", "Account"]];
+  let discordNote = ""; // what happened when the visitor came back from Discord
   let activeTab = "profile";
   let setups = [], setupsLoaded = false; // fetched once per login
   // Small CSS sketches of each background, drawn in the current colours.
@@ -2273,13 +2316,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
 
     // profile
     const { avatarUrl, pic } = avatarControls();
+    const linkedD = discordFull && discordFull.linked ? discordFull : null;
+    const nameSynced = !!(linkedD && P.sync && P.sync.username && linkedD.name), picSynced = !!(linkedD && P.sync && P.sync.pfp && linkedD.avatar);
+    const nameIn = text(() => P.displayName, (v) => (P.displayName = v));
+    nameIn.disabled = nameSynced;
     const profile = [
-      row("Name", text(() => P.displayName, (v) => (P.displayName = v)), `Shown big on the card. Your username @${pageName} and UID${pageUid ? ` ${pageUid}` : ""} are fixed.`),
+      row("Name", nameIn, nameSynced ? "Using your Discord username. Switch that off in the Discord tab to type your own." : `Shown big on the card. Your username @${pageName} and UID${pageUid ? ` ${pageUid}` : ""} are fixed.`),
       row("Tagline", text(() => P.tagline, (v) => (P.tagline = v), "shown after your @handle")),
       row("Location", text(() => P.location, (v) => (P.location = v))),
-      group("Picture", avatarUrl, pic),
+      picSynced ? group("Picture", el("p", "muted", "Using your Discord picture. Switch that off in the Discord tab to use your own.")) : group("Picture", avatarUrl, pic),
       row("Bio lines", area(() => (P.bio || []).join("\n"), (v) => (P.bio = lines(v)), "one line per row, typed out in turn")),
-      row("Discord ID", text(() => P.discordId, (v) => { P.discordId = v.trim(); loadPresence(); }, "for live presence"), "Needs your account in discord.gg/lanyard"),
     ];
 
     // what is shown
@@ -2562,15 +2608,88 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ];
     showCustom();
 
+    // suggestions from the linked Discord account: each one adds or removes a link button
+    const suggest = el("div", "sub");
+    if (linkedD && (linkedD.connections || []).length) {
+      const box = el("div", "toggles single");
+      linkedD.connections.forEach((c) => {
+        box.append(toggle(`${c.title}${c.subtitle ? ` · ${c.subtitle}` : ""}`, () => (P.links || []).some((l) => l.from === c.key), (v) => {
+          P.links = (P.links || []).filter((l) => l.from !== c.key);
+          if (v) P.links.push({ title: c.title, subtitle: c.subtitle, url: c.url, icon: c.icon, from: c.key });
+          setTimeout(buildSettings, 0); // the link list below picks up the change
+        }));
+      });
+      suggest.append(section("Suggested from your Discord", el("p", "muted", "Your public Discord connections. Switch one on to add it as a link button, off to remove it. You can still edit or reorder them below."), box));
+    } else {
+      suggest.append(section("Suggested from your Discord", el("p", "muted", linkedD ? "Discord shows no public connections to suggest. Make some public in Discord → Settings → Connections, then press Refresh in the Discord tab." : "Link your Discord in the Discord tab to get your connections suggested here.")));
+    }
     // links
     const linkSec = [
+      suggest,
       section("Link buttons", el("p", "muted", "The big buttons on your card. Paste a link and its icon is picked for you; click the icon to change it."), listEditor("links", "link", "Add link button")),
       section("Social icons", el("p", "muted", "The small row of icons under your bio."), listEditor("socials", "social", "Add social icon")),
     ];
 
+    // discord: link an account and choose what to copy from it
+    const D = discordFull;
+    const dMsg = el("small", "", discordNote ? ({ ok: "Linked. Choose what to use below.", cancelled: "Linking was cancelled.", expired: "That link attempt expired. Try again.", "wrong-account": "You were logged in as someone else. Try again.", failed: "Discord refused or something went wrong. Try again." }[discordNote] || discordNote) : "");
+    if (discordNote === "ok") dMsg.className = "good";
+    discordNote = "";
+    const syncBox = () => P.sync || (P.sync = { pfp: false, username: false, presence: false });
+    const syncToggle = (label, key, hint) => {
+      const t = toggle(label, () => !!syncBox()[key], (v) => { syncBox()[key] = v; setTimeout(buildSettings, 0); });
+      const w = el("div", "sync-row"); w.append(t, el("small", "", hint));
+      return w;
+    };
+    const discordTab = [];
+    if (D === null) {
+      discordTab.push(el("p", "muted", "Loading…"));
+      loadDiscord().then(() => { if (!panel.hidden && activeTab === "discord") buildSettings(); });
+    } else if (!D.configured) {
+      discordTab.push(el("p", "muted", "Discord login isn't set up on this site yet. The site's admin needs to add a Discord application (see the README: Discord), then this tab will let you link your account."));
+    } else if (!D.linked) {
+      const go = el("a", "btn primary", "Link my Discord"); go.href = "/api/discord/start";
+      discordTab.push(
+        section("Link your Discord", el("p", "muted", "Logging in with Discord proves the account is yours, then you can choose to copy your picture, your username and your live status onto this page. Nothing is copied unless you switch it on."),
+          D.canLink ? go : el("p", "muted", `Only @${pageName} can link their own Discord.`), dMsg),
+        section("Or enter an ID by hand", el("p", "muted", "Shows live status for any Discord ID, but it isn't checked, so it only makes sense for your own."),
+          row("Discord ID", text(() => P.discordId, (v) => { P.discordId = v.trim(); loadPresence(); }, "e.g. 123456789012345678"), "Live status needs your account in discord.gg/lanyard")),
+      );
+    } else {
+      const av = el("span", "dpic"); av.style.backgroundImage = `url("${D.avatar}")`;
+      const card = el("div", "dcard"), who = el("div", "dwho");
+      who.append(el("b", "", D.name || D.username), el("span", "", `@${D.username} · ${D.id}`));
+      card.append(av, who);
+      const unlink = el("button", "btn", "Unlink"); unlink.type = "button";
+      const refresh = el("button", "btn", "Refresh from Discord"); refresh.type = "button";
+      refresh.addEventListener("click", async () => {
+        refresh.disabled = true; dMsg.textContent = "refreshing…";
+        const r = await api(`/api/discord/refresh${Q}`, "POST");
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.error) { dMsg.textContent = j.error ? `Discord said: ${j.error}` : "Could not refresh."; refresh.disabled = false; return; }
+        await loadDiscord(); buildSettings();
+      });
+      unlink.addEventListener("click", async () => {
+        if (!confirm("Unlink Discord? The copied picture, name and status go back to your own, and the suggested links stop.")) return;
+        const r = await api(`/api/discord/unlink${Q}`, "POST");
+        if (r.ok) { P.sync = { pfp: false, username: false, presence: false }; await loadDiscord(); changed(); buildSettings(); }
+        else dMsg.textContent = (await r.json().catch(() => ({}))).error || "Could not unlink.";
+      });
+      const acts = pair(refresh, unlink);
+      discordTab.push(
+        section("Linked account", card, D.error ? el("small", "bad", `Last refresh failed: ${D.error}`) : el("small", "", D.refreshedAt ? `Updated ${new Date(D.refreshedAt).toLocaleString()}` : ""), acts, dMsg),
+        section("What to use from Discord", el("p", "muted", "Each one is separate and off until you switch it on. Switching one off puts your own back."),
+          syncToggle("Use my Discord profile picture", "pfp", "Follows your Discord picture, GIFs included, and updates when you change it (within about an hour)."),
+          syncToggle("Use my Discord username as my name", "username", "Your Discord display name replaces the name on your card."),
+          syncToggle("Show my live Discord status", "presence", "What you're playing or listening to. This needs you to be in discord.gg/lanyard, which is what supplies the status."),
+        ),
+        el("p", "muted", "Only your public Discord profile is read (name, picture and connections you've made public). Tokens stay on the server."),
+      );
+    }
+
     // setups: named snapshots of the whole page, kept privately on the worker
     const setupList = el("div", "setups"), setupNote = el("small", "", "loading…");
-    const snapshot = () => clone(P);
+    const snapshot = () => ownP();
     const putSetups = async (msg) => {
       try {
         const r = await api(`/api/setups${Q}`, "PUT", setups);
@@ -2627,7 +2746,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Setup guide", el("p", "muted", "A short walk through name, picture, look and links."), (() => { const b = el("button", "btn", "Run the setup guide"); b.type = "button"; b.addEventListener("click", runWelcome); return b; })()),
     ];
 
-    const content = { profile, links: linkSec, style: styleTab, bg: background, music, setups: setupTab, account };
+    const content = { profile, links: linkSec, style: styleTab, bg: background, music, discord: discordTab, setups: setupTab, account };
     if (!content[activeTab]) activeTab = "profile";
     const tabBar = el("div", "tabs"); tabBar.setAttribute("role", "tablist");
     const body = el("div", "panel-body");
@@ -2659,7 +2778,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     save.addEventListener("click", async () => {
       statusEl.textContent = "saving…"; statusEl.className = "status-line";
       try {
-        const r = await api(`/api/config${Q}`, "PUT", P);
+        const r = await api(`/api/config${Q}`, "PUT", ownP());
         if (r.ok) { dirty = false; statusEl.textContent = "saved — live for everyone"; statusEl.className = "status-line good"; savePreview(); return; }
         statusEl.textContent = (await r.json().catch(() => ({}))).error || "Save failed.";
         if (r.status === 401) { me = { user: null }; drawMe(); }

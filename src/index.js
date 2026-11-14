@@ -7,6 +7,9 @@
 // KV keys:  user:<name>      account (password hash, flags)
 //           session:<token>  a login, expires after 30 days
 //           invite:<token>   a one-use invite link (the token is the secret in the link)
+//           discord:<name>   that user's linked Discord profile (id, name, avatar hash, public connections)
+//           dtoken:<name>    the Discord login tokens for it. Read-only scopes, never sent to any browser
+//           dstate:<token>   a Discord login in progress (10 minutes)
 //           config:<name>    that user's page settings        (admin: plain "config")
 //           setups:<name>    that user's saved setups         (admin: plain "setups")
 //           views:<name>     that page's view count           (admin: plain "views")
@@ -52,7 +55,7 @@ export default {
 async function servePage(request, env, url, user) {
   const res = await env.ASSETS.fetch(new Request(new URL("/", url), { method: request.method }));
   if (!(res.headers.get("content-type") || "").includes("text/html")) return res;
-  const cfg = (await env.KV.get(keyFor(env, "config", user), "json")) || {};
+  const cfg = await syncedConfig(env, user, (await env.KV.get(keyFor(env, "config", user), "json")) || {});
   const str = (v, d = "") => (typeof v === "string" && v.trim() ? v.trim() : d);
   const handle = str(cfg.username, user), name = str(cfg.displayName, handle);
   const title = name.toLowerCase() === handle.toLowerCase() ? `@${handle}` : `${name} (@${handle})`;
@@ -98,6 +101,112 @@ async function serveJoin(request, env, url) {
   const headers = new Headers(out.headers);
   headers.delete("etag"); headers.set("cache-control", "no-store");
   return new Response(out.body, { status: out.status, headers });
+}
+
+// ── Discord ─────────────────────────────────────────────────
+// Needs a Discord application: DISCORD_CLIENT_ID (a var) and DISCORD_CLIENT_SECRET (a secret).
+// The *_API / *_AUTHORIZE / *_CDN vars only exist so tests can point at a stand-in.
+const dApi = (env) => String(env.DISCORD_API || "https://discord.com/api/v10").replace(/\/$/, "");
+const dAuthorize = (env) => env.DISCORD_AUTHORIZE || "https://discord.com/oauth2/authorize";
+const dCdn = (env) => String(env.DISCORD_CDN || "https://cdn.discordapp.com").replace(/\/$/, "");
+const discordReady = (env) => !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
+const avatarUrl = (user, rec) => `/api/discord/avatar?u=${user}&v=${rec.avatar || "d"}`;
+
+// Public connections that turn into a link button, with the address each one points at.
+const hostName = /^[a-z0-9.-]+\.[a-z]{2,}$/i;
+const enc = encodeURIComponent;
+const CONNECTIONS = {
+  github: (c) => ({ title: "GitHub", url: `https://github.com/${enc(c.name)}`, icon: "simple-icons:github" }),
+  twitch: (c) => ({ title: "Twitch", url: `https://twitch.tv/${enc(c.name)}`, icon: "simple-icons:twitch" }),
+  twitter: (c) => ({ title: "X", url: `https://x.com/${enc(c.name)}`, icon: "simple-icons:x" }),
+  instagram: (c) => ({ title: "Instagram", url: `https://instagram.com/${enc(c.name)}`, icon: "simple-icons:instagram" }),
+  tiktok: (c) => ({ title: "TikTok", url: `https://tiktok.com/@${enc(c.name)}`, icon: "simple-icons:tiktok" }),
+  reddit: (c) => ({ title: "Reddit", url: `https://reddit.com/user/${enc(c.name)}`, icon: "simple-icons:reddit" }),
+  youtube: (c) => ({ title: "YouTube", url: `https://youtube.com/channel/${enc(c.id)}`, icon: "simple-icons:youtube" }),
+  steam: (c) => ({ title: "Steam", url: `https://steamcommunity.com/profiles/${enc(c.id)}`, icon: "simple-icons:steam" }),
+  spotify: (c) => ({ title: "Spotify", url: `https://open.spotify.com/user/${enc(c.id)}`, icon: "simple-icons:spotify" }),
+  bluesky: (c) => ({ title: "Bluesky", url: `https://bsky.app/profile/${enc(c.name)}`, icon: "simple-icons:bluesky" }),
+  facebook: (c) => ({ title: "Facebook", url: `https://facebook.com/${enc(c.id)}`, icon: "simple-icons:facebook" }),
+  domain: (c) => (hostName.test(c.name) ? { title: c.name, url: `https://${c.name}`, icon: "lucide:globe" } : null),
+  mastodon: (c) => { const m = /^([\w.-]+)@([a-z0-9.-]+\.[a-z]{2,})$/i.exec(c.name); return m ? { title: "Mastodon", url: `https://${m[2]}/@${enc(m[1])}`, icon: "simple-icons:mastodon" } : null; },
+};
+function suggestions(list) {
+  const out = [];
+  for (const c of Array.isArray(list) ? list : []) {
+    // Only what the person has chosen to show publicly on their Discord profile.
+    if (!c || c.revoked || c.visibility !== 1 || typeof c.type !== "string" || !CONNECTIONS[c.type]) continue;
+    const conn = { id: String(c.id || ""), name: String(c.name || "").slice(0, 100) };
+    if (!conn.name && !conn.id) continue;
+    const link = CONNECTIONS[c.type](conn);
+    if (link) out.push({ key: `${c.type}:${conn.id}`.slice(0, 80), subtitle: c.type === "domain" ? "" : `@${conn.name}`, ...link });
+  }
+  return out.slice(0, 20);
+}
+async function discordToken(env, params) {
+  const r = await fetch(`${dApi(env)}/oauth2/token`, {
+    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, client_secret: env.DISCORD_CLIENT_SECRET, ...params }),
+  });
+  if (!r.ok) throw new Error(`Discord refused the login (${r.status})`);
+  return r.json();
+}
+async function discordProfile(env, access) {
+  const h = { authorization: `Bearer ${access}` };
+  const me = await fetch(`${dApi(env)}/users/@me`, { headers: h });
+  if (!me.ok) throw new Error(`Could not read the Discord profile (${me.status})`);
+  const u = await me.json();
+  if (!/^\d{5,25}$/.test(String(u.id))) throw new Error("Discord sent an unexpected profile");
+  let conns = [];
+  try { const c = await fetch(`${dApi(env)}/users/@me/connections`, { headers: h }); if (c.ok) conns = await c.json(); } catch {}
+  return {
+    id: String(u.id), username: String(u.username || "").slice(0, 40), name: String(u.global_name || u.username || "").slice(0, 60),
+    avatar: typeof u.avatar === "string" && /^(a_)?[a-f0-9]{16,40}$/i.test(u.avatar) ? u.avatar : "", connections: suggestions(conns),
+  };
+}
+// Updates the stored profile from Discord. At most one attempt an hour per person, whatever the outcome.
+async function refreshDiscord(env, user) {
+  const rec = await env.KV.get(`discord:${user}`, "json"), tok = await env.KV.get(`dtoken:${user}`, "json");
+  if (!rec || !tok) return rec;
+  rec.refreshedAt = Date.now();
+  await env.KV.put(`discord:${user}`, JSON.stringify(rec));
+  try {
+    let access = tok.access;
+    if (!tok.exp || tok.exp < Date.now() + 60_000) {
+      const t = await discordToken(env, { grant_type: "refresh_token", refresh_token: tok.refresh });
+      access = t.access_token;
+      await env.KV.put(`dtoken:${user}`, JSON.stringify({ access, refresh: t.refresh_token || tok.refresh, exp: Date.now() + (Number(t.expires_in) || 604800) * 1000 }));
+    }
+    const next = { ...rec, ...(await discordProfile(env, access)), refreshedAt: Date.now(), error: "" };
+    await env.KV.put(`discord:${user}`, JSON.stringify(next));
+    return next;
+  } catch (e) {
+    rec.error = String((e && e.message) || e).slice(0, 120);
+    await env.KV.put(`discord:${user}`, JSON.stringify(rec));
+    return rec;
+  }
+}
+// What the public page may know: only the parts the owner has switched on.
+async function publicDiscord(env, ctx, user, cfg) {
+  const rec = await env.KV.get(`discord:${user}`, "json");
+  if (!rec) return undefined;
+  const sync = cfg.sync || {};
+  if ((sync.pfp || sync.username || sync.presence) && (!rec.refreshedAt || rec.refreshedAt < Date.now() - 3_600_000)) ctx.waitUntil(refreshDiscord(env, user));
+  const out = { linked: true };
+  if (sync.presence) out.id = rec.id;
+  if (sync.username && rec.name) out.name = rec.name;
+  if (sync.pfp) out.avatar = avatarUrl(user, rec);
+  return out;
+}
+// The saved settings with the synced name and picture applied, for link previews and the /users list.
+async function syncedConfig(env, user, cfg) {
+  const sync = cfg.sync || {};
+  if (!sync.pfp && !sync.username) return cfg;
+  const rec = await env.KV.get(`discord:${user}`, "json");
+  if (!rec) return cfg;
+  const out = { ...cfg };
+  if (sync.username && rec.name) out.displayName = rec.name;
+  if (sync.pfp) out.avatar = avatarUrl(user, rec);
+  return out;
 }
 
 // Makes an account: reserves the next UID and writes the user and their starting page.
@@ -199,11 +308,11 @@ async function api(request, env, ctx, url) {
   if (path === "directory" && read) {
     const names = [admin, ...(await env.KV.list({ prefix: "user:" })).keys.map((k) => k.name.slice(5))];
     const people = (await Promise.all(names.map(async (n) => {
-      const cfg = (await env.KV.get(keyFor(env, "config", n), "json")) || {};
+      const cfg = await syncedConfig(env, n, (await env.KV.get(keyFor(env, "config", n), "json")) || {});
       const rec = n === admin ? { uid: 1 } : (await env.KV.get(`user:${n}`, "json")) || {};
       const av = typeof cfg.avatar === "string" ? cfg.avatar : "";
       // Pictures stored in the settings can be big, so only small ones travel in this list.
-      const avatar = /^(\/api\/image\?v=[a-z0-9]+|\/(?!\/)[\w./-]+|https:\/\/[^\s"'()\\]+)$/.test(av) || (av.length < 60_000 && /^data:image\/(webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/.test(av)) ? av : (n === admin && !av ? "/avatar.webp" : "");
+      const avatar = /^(\/api\/image\?v=[a-z0-9]+|\/api\/discord\/avatar\?u=[a-z0-9_]+&v=[\w-]+|\/(?!\/)[\w./-]+|https:\/\/[^\s"'()\\]+)$/.test(av) || (av.length < 60_000 && /^data:image\/(webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/.test(av)) ? av : (n === admin && !av ? "/avatar.webp" : "");
       // Each person's own colours and background picture, so the list can look like their page.
       const hex = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
       const colours = Array.isArray(cfg.accent) && cfg.accent.length >= 3 && cfg.accent.slice(0, 3).every(hex) ? cfg.accent.slice(0, 3) : null;
@@ -215,6 +324,68 @@ async function api(request, env, ctx, url) {
     const res = json({ people, accent, host: url.host });
     res.headers.set("cache-control", "public, max-age=30");
     return res;
+  }
+
+  // ── Discord ───────────────────────────────────────────────
+  if (path === "discord/avatar" && read) {
+    const rec = await env.KV.get(`discord:${page}`, "json");
+    const cfg = (await env.KV.get(keyFor(env, "config", page), "json")) || {};
+    const owner = !!me && (me.admin || me.user === page);
+    if (!rec || (!(cfg.sync && cfg.sync.pfp) && !owner)) return json({ error: "No picture." }, 404);
+    const cdn = dCdn(env);
+    const from = rec.avatar ? `${cdn}/avatars/${rec.id}/${rec.avatar}.${rec.avatar.startsWith("a_") ? "gif" : "png"}?size=256`
+      : `${cdn}/embed/avatars/${Number((BigInt(rec.id) >> 22n) % 6n)}.png`;
+    const up = await fetch(from);
+    if (!up.ok) return json({ error: "Discord has no picture." }, 502);
+    // Served from here so the page can draw it (link previews) and the address never changes shape.
+    return new Response(method === "HEAD" ? null : up.body, { headers: { "content-type": up.headers.get("content-type") || "image/png", "cache-control": cfg.sync && cfg.sync.pfp ? "public, max-age=3600" : "private, max-age=300" } });
+  }
+  if (path === "discord/start" && read) {
+    if (!me) return new Response(null, { status: 302, headers: { location: "/" } });
+    if (!discordReady(env)) return json({ error: "Discord login is not set up on this site yet." }, 503);
+    const state = hex(crypto.getRandomValues(new Uint8Array(16)));
+    await env.KV.put(`dstate:${state}`, JSON.stringify({ user: me.user }), { expirationTtl: 600 });
+    const to = new URL(dAuthorize(env));
+    to.search = new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, response_type: "code", scope: "identify connections", state, redirect_uri: `${url.origin}/api/discord/callback`, prompt: "consent" }).toString();
+    return new Response(null, { status: 302, headers: { location: to.href, "cache-control": "no-store" } });
+  }
+  if (path === "discord/callback" && read) {
+    const back = (me && !me.admin ? `/${me.user}` : "/");
+    const fail = (why) => new Response(null, { status: 302, headers: { location: `${back}#discord=${enc(why)}`, "cache-control": "no-store" } });
+    const code = url.searchParams.get("code") || "", state = url.searchParams.get("state") || "";
+    const st = /^[a-f0-9]{32}$/.test(state) ? await env.KV.get(`dstate:${state}`, "json") : null;
+    if (st) await env.KV.delete(`dstate:${state}`); // one use
+    if (url.searchParams.get("error")) return fail("cancelled");
+    if (!st || !code) return fail("expired");
+    if (!me || me.user !== st.user) return fail("wrong-account");
+    try {
+      const t = await discordToken(env, { grant_type: "authorization_code", code, redirect_uri: `${url.origin}/api/discord/callback` });
+      const prof = await discordProfile(env, t.access_token);
+      await env.KV.put(`dtoken:${me.user}`, JSON.stringify({ access: t.access_token, refresh: t.refresh_token, exp: Date.now() + (Number(t.expires_in) || 604800) * 1000 }));
+      await env.KV.put(`discord:${me.user}`, JSON.stringify({ ...prof, linkedAt: Date.now(), refreshedAt: Date.now(), error: "" }));
+      return new Response(null, { status: 302, headers: { location: `${back}#discord=ok`, "cache-control": "no-store" } });
+    } catch (e) { console.error(e); return fail("failed"); }
+  }
+  if (path === "discord" || path === "discord/unlink" || path === "discord/refresh") {
+    const fail = mayEdit();
+    if (fail) return fail;
+    if (path === "discord" && read) {
+      const rec = await env.KV.get(`discord:${page}`, "json");
+      const base = { configured: discordReady(env), canLink: me.user === page, linked: !!rec };
+      if (!rec) return json(base);
+      return json({ ...base, id: rec.id, username: rec.username, name: rec.name, avatar: avatarUrl(page, rec), connections: rec.connections || [], refreshedAt: rec.refreshedAt || 0, error: rec.error || "" });
+    }
+    if (path === "discord/unlink" && method === "POST") {
+      if (me.user !== page && !me.admin) return json({ error: "Only the owner can unlink Discord." }, 403);
+      await Promise.all([`discord:${page}`, `dtoken:${page}`].map((k) => env.KV.delete(k)));
+      return json({ ok: true });
+    }
+    if (path === "discord/refresh" && method === "POST") {
+      const rec = await refreshDiscord(env, page);
+      if (!rec) return json({ error: "Discord is not linked." }, 404);
+      return json({ ok: true, error: rec.error || "" });
+    }
+    return json({ error: "Method not allowed." }, 405);
   }
 
   // ── invites ───────────────────────────────────────────────
@@ -310,7 +481,7 @@ async function api(request, env, ctx, url) {
     if (path === "users" && method === "DELETE") {
       const name = String(url.searchParams.get("name") || "").toLowerCase();
       if (!NAME.test(name) || !(await env.KV.get(`user:${name}`))) return json({ error: "No such user." }, 404);
-      await Promise.all(["user", "config", "setups", "views", "preview", "previewv", "bgthumb", "bgthumbv"].map((k) => env.KV.delete(`${k}:${name}`)));
+      await Promise.all(["user", "config", "setups", "views", "preview", "previewv", "bgthumb", "bgthumbv", "discord", "dtoken"].map((k) => env.KV.delete(`${k}:${name}`)));
       ctx.waitUntil(sweep(env));
       return json({ ok: true });
     }
@@ -322,7 +493,7 @@ async function api(request, env, ctx, url) {
     if (method === "GET") {
       if (!(await exists(page))) return json({ error: "No such page." }, 404);
       const saved = (await env.KV.get(keyFor(env, "config", page), "json")) || {};
-      return json({ user: page, config: { ...saved, ...(await identity(env, page)) } });
+      return json({ user: page, config: { ...saved, ...(await identity(env, page)), discord: await publicDiscord(env, ctx, page, saved) } });
     }
     if (method === "PUT") {
       const fail = mayEdit();
@@ -331,7 +502,12 @@ async function api(request, env, ctx, url) {
       const b = await body(MAX_CONFIG_BYTES);
       if (b.tooBig) return json({ error: "Settings are too large (try a smaller picture)." }, 413);
       if (b.bad || !b.value || typeof b.value !== "object" || Array.isArray(b.value)) return json({ error: "Invalid settings." }, 400);
-      await env.KV.put(keyFor(env, "config", page), JSON.stringify({ ...b.value, ...(await identity(env, page)) }));
+      // Never stored from the browser: the synced Discord details (the server keeps its own copy) and the page's address/UID.
+      const keep = { ...b.value, ...(await identity(env, page)) };
+      delete keep.discord; delete keep._own;
+      const sy = keep.sync && typeof keep.sync === "object" ? keep.sync : {};
+      keep.sync = { pfp: !!sy.pfp, username: !!sy.username, presence: !!sy.presence };
+      await env.KV.put(keyFor(env, "config", page), JSON.stringify(keep));
       ctx.waitUntil(sweep(env));
       return json({ ok: true });
     }
