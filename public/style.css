@@ -1,7 +1,7 @@
 @property --ang { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 
 :root {
-  --c1: #ff1a3c; --c2: #ff6a00; --c3: #ffffff;
+  --c1: #cbd5e1; --c2: #64748b; --c3: #ffffff;
   --bg: #050505;
   --text: #f2f2f2;
   --dim: rgba(242, 242, 242, .55);
@@ -11,7 +11,7 @@
   --beat: 0;
   --mono: "JetBrains Mono", ui-monospace, monospace;
   --display: "Space Grotesk", sans-serif;
-  --cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cg stroke='%23ff1a3c' stroke-width='2'%3E%3Cpath d='M12 1v7M12 16v7M1 12h7M16 12h7'/%3E%3C/g%3E%3Ccircle cx='12' cy='12' r='1.5' fill='%23fff'/%3E%3C/svg%3E") 12 12, crosshair;
+  --cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cg stroke='%23cbd5e1' stroke-width='2'%3E%3Cpath d='M12 1v7M12 16v7M1 12h7M16 12h7'/%3E%3C/g%3E%3Ccircle cx='12' cy='12' r='1.5' fill='%23fff'/%3E%3C/svg%3E") 12 12, crosshair;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -338,15 +338,18 @@ input[type="range"]::-moz-range-thumb { width: 8px; height: 15px; border: 0; bor
 /* who is logged in, top right */
 #me {
   position: fixed; top: 12px; right: 14px; z-index: 8; display: flex; align-items: center; gap: 10px;
-  padding: 4px 4px 4px 12px; background: rgba(0, 0, 0, .55); border: 1px solid var(--line);
-  font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; transition: border-color .15s, box-shadow .15s;
+  padding: 0; background: none; border: 0;
+  font-size: 12px; font-weight: 800; letter-spacing: .06em; color: var(--text);
+  /* no box: a very light dark glow behind the letters keeps them readable on any background */
+  text-shadow: 0 0 10px rgba(0, 0, 0, .45), 0 0 22px rgba(0, 0, 0, .3);
+  transition: opacity .15s;
   animation: fadeup .3s ease;
 }
-#me:hover { border-color: var(--c1); box-shadow: 0 0 18px -6px var(--c1); }
+#me:hover { opacity: .8; }
 #me-name { max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #me-pic {
   width: 28px; height: 28px; border-radius: 50%; flex: none; display: grid; place-items: center;
-  background: #111 center / cover no-repeat; box-shadow: 0 0 0 1px var(--c1), 0 0 12px -2px var(--c1); color: var(--c1);
+  background: #111 center / cover no-repeat; color: var(--c1); text-shadow: none;
 }
 .handout { display: grid; gap: 8px; padding: 10px; border: 1px dashed var(--c1); background: color-mix(in srgb, var(--c1) 7%, transparent); }
 .handout code { padding: 9px 10px; font: 800 14px var(--mono); letter-spacing: .08em; background: rgba(0, 0, 0, .5); border: 1px solid var(--line); user-select: all; overflow-wrap: anywhere; }

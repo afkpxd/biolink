@@ -56,7 +56,7 @@ async function servePage(request, env, url, user) {
   const str = (v, d = "") => (typeof v === "string" && v.trim() ? v.trim() : d);
   const handle = str(cfg.username, user), name = str(cfg.displayName, handle);
   const title = name.toLowerCase() === handle.toLowerCase() ? `@${handle}` : `${name} (@${handle})`;
-  const accent = Array.isArray(cfg.accent) && /^#[0-9a-f]{6}$/i.test(cfg.accent[0]) ? cfg.accent[0] : "#ff1a3c";
+  const accent = Array.isArray(cfg.accent) && /^#[0-9a-f]{6}$/i.test(cfg.accent[0]) ? cfg.accent[0] : "#cbd5e1";
   // Best picture first: the stored snapshot of the page, else the profile picture when it is a plain link.
   const shot = await env.KV.get(`previewv:${user}`);
   const avatar = str(cfg.avatar, user === adminName(env) ? "/avatar.webp" : "");
@@ -204,7 +204,11 @@ async function api(request, env, ctx, url) {
       const av = typeof cfg.avatar === "string" ? cfg.avatar : "";
       // Pictures stored in the settings can be big, so only small ones travel in this list.
       const avatar = /^(\/api\/image\?v=[a-z0-9]+|\/(?!\/)[\w./-]+|https:\/\/[^\s"'()\\]+)$/.test(av) || (av.length < 60_000 && /^data:image\/(webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/.test(av)) ? av : (n === admin && !av ? "/avatar.webp" : "");
-      return { uid: Number(rec.uid) || 0, username: n, name: typeof cfg.displayName === "string" && cfg.displayName.trim() ? cfg.displayName.trim().slice(0, 60) : n, avatar };
+      // Each person's own colours and background picture, so the list can look like their page.
+      const hex = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
+      const colours = Array.isArray(cfg.accent) && cfg.accent.length >= 3 && cfg.accent.slice(0, 3).every(hex) ? cfg.accent.slice(0, 3) : null;
+      const bv = await env.KV.get(`bgthumbv:${n}`);
+      return { uid: Number(rec.uid) || 0, accent: colours, bg: bv ? `/api/bgthumb?u=${n}&v=${bv}` : "", username: n, name: typeof cfg.displayName === "string" && cfg.displayName.trim() ? cfg.displayName.trim().slice(0, 60) : n, avatar };
     }))).filter((p) => p.uid).sort((x, y) => x.uid - y.uid);
     const adminCfg = (await env.KV.get(keyFor(env, "config", admin), "json")) || {};
     const accent = Array.isArray(adminCfg.accent) && /^#[0-9a-f]{6}$/i.test(adminCfg.accent[0]) ? adminCfg.accent : null;
@@ -306,7 +310,7 @@ async function api(request, env, ctx, url) {
     if (path === "users" && method === "DELETE") {
       const name = String(url.searchParams.get("name") || "").toLowerCase();
       if (!NAME.test(name) || !(await env.KV.get(`user:${name}`))) return json({ error: "No such user." }, 404);
-      await Promise.all(["user", "config", "setups", "views", "preview", "previewv"].map((k) => env.KV.delete(`${k}:${name}`)));
+      await Promise.all(["user", "config", "setups", "views", "preview", "previewv", "bgthumb", "bgthumbv"].map((k) => env.KV.delete(`${k}:${name}`)));
       ctx.waitUntil(sweep(env));
       return json({ ok: true });
     }
@@ -347,6 +351,28 @@ async function api(request, env, ctx, url) {
       await env.KV.put(key, JSON.stringify(b.value));
       ctx.waitUntil(sweep(env));
       return json({ ok: true });
+    }
+    return json({ error: "Method not allowed." }, 405);
+  }
+
+  // A small picture of just the page's background, drawn by the owner's browser, for the /users list.
+  if (path === "bgthumb") {
+    if (read) {
+      const { value, metadata } = await env.KV.getWithMetadata(`bgthumb:${page}`, "arrayBuffer");
+      if (!value) return json({ error: "No background picture yet." }, 404);
+      return new Response(method === "HEAD" ? null : value, { headers: { "content-type": metadata?.type || "image/jpeg", "cache-control": "public, max-age=86400" } });
+    }
+    if (method === "PUT") {
+      const fail = mayEdit();
+      if (fail) return fail;
+      const type = (request.headers.get("content-type") || "").split(";")[0].trim();
+      if (type !== "image/jpeg" && type !== "image/png") return json({ error: "That is not a picture." }, 415);
+      const bytes = await request.arrayBuffer();
+      if (bytes.byteLength === 0 || bytes.byteLength > 600 * 1024) return json({ error: "Background picture is too large." }, 413);
+      const v = Date.now().toString(36);
+      await env.KV.put(`bgthumb:${page}`, bytes, { metadata: { type } });
+      await env.KV.put(`bgthumbv:${page}`, v);
+      return json({ ok: true, v });
     }
     return json({ error: "Method not allowed." }, 405);
   }

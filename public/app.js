@@ -10,7 +10,7 @@
   // ── config ────────────────────────────────────────────────
   const DEFAULTS = {
     username: "", displayName: "", uid: "", avatar: "", tagline: "", bio: [], location: "", timezone: "",
-    accent: ["#ff1a3c", "#ff6a00", "#ffffff"], background: "veins",
+    accent: ["#cbd5e1", "#64748b", "#ffffff"], background: "veins",
     fx: { scan: true, grain: true, embers: true, tilt: true, trail: true, click: true },
     tune: {}, // older saves kept one tuning for every background; still honoured as a fallback
     bgs: {}, // each background's own slider values, e.g. { veins: { speed: 1.4, thick: 2 } }
@@ -1543,7 +1543,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     me = d; drawMe();
     if (location.hash === "#welcome" && mayEdit()) { await remote; runWelcome(); }
     await remote; await sleep(2500); // let the saved settings and the background settle first
-    if (mayEdit() && (await fetch(`/api/preview${Q}`, { method: "HEAD" })).status === 404) savePreview();
+    if (mayEdit() && ((await fetch(`/api/preview${Q}`, { method: "HEAD" })).status === 404 || (await fetch(`/api/bgthumb${Q}`, { method: "HEAD" })).status === 404)) savePreview();
   }).catch(() => {});
   async function logout() {
     try { await api("/api/logout", "POST"); } catch {}
@@ -1626,10 +1626,29 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     return new Promise((resolve) => c.toBlob(resolve, "image/jpeg", 0.9));
   }
   // Best effort: a missing preview only means link embeds fall back to the profile picture.
+  // Just the background, as a wide strip, for the row behind each person on /users.
+  async function makeBgThumb() {
+    const W = 960, H = 240, c = document.createElement("canvas"), x = c.getContext("2d");
+    c.width = W; c.height = H;
+    x.fillStyle = "#050505"; x.fillRect(0, 0, W, H);
+    if (imageOn()) {
+      const pic = await loadImage(imageSrc());
+      if (pic) {
+        const k = Math.max(W / pic.width, H / pic.height), dim = Number(P.bgImage.dim);
+        x.filter = `brightness(${Number.isFinite(dim) ? dim : 0.6})`;
+        x.drawImage(pic, (W - pic.width * k) / 2, (H - pic.height * k) / 2, pic.width * k, pic.height * k);
+        x.filter = "none";
+      }
+    }
+    bg.snap(x, W, H);
+    return new Promise((resolve) => c.toBlob(resolve, "image/jpeg", 0.78));
+  }
   async function savePreview() {
     try {
       const blob = await makePreview();
       if (blob) await fetch(`/api/preview${Q}`, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: blob });
+      const strip = await makeBgThumb();
+      if (strip) await fetch(`/api/bgthumb${Q}`, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: strip });
     } catch (e) { console.warn("preview not saved", e); }
   }
 
