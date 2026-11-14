@@ -18,7 +18,7 @@
   // The admin's page is the one shown at "/".
   // DISCORD_CLIENT_ID is the Client ID of your Discord application (see the README, Discord).
   // Its secret goes in with:  npx wrangler secret put DISCORD_CLIENT_SECRET
-  "vars": { "ADMIN_USER": "afkp", "DISCORD_CLIENT_ID": "" }
+  "vars": { "ADMIN_USER": "afkp", "DISCORD_CLIENT_ID": "1571170604735008788" }
 
   // The admin password is a secret, not config:
   //   npx wrangler secret put ADMIN_PASSWORD
