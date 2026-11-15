@@ -54,3 +54,28 @@ test("silence cannot be measured", () => {
   const z = new Float32Array(48000 * 5);
   assert.throws(() => loudnessOf([z, z]), /silent/);
 });
+
+// the backgrounds: every scene is well-formed, so a typo in one can't quietly break the settings or the page
+test("every background scene has a label, sliders within their ranges, and a shader", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  require("../public/scenes.js");
+  const { head, tail, scenes } = globalThis.BG;
+  assert.ok(head.includes("float fbm(") && tail.includes("void main()"));
+  const names = Object.keys(scenes);
+  assert.ok(names.length >= 19 && names.includes("veins") && names.includes("void"));
+  for (const [name, sc] of Object.entries(scenes)) {
+    assert.equal(typeof sc.label, "string", name);
+    assert.ok(sc.src.includes("vec3 scene(vec2 uv)"), `${name} defines scene()`);
+    assert.ok(!/[`$]/.test(sc.src), `${name} has no stray template characters`);
+    assert.ok(sc.opts.length >= 1 && sc.opts.length <= 4, `${name} has 1 to 4 sliders`);
+    const keys = new Set();
+    for (const [key, label, min, max, def] of sc.opts) {
+      assert.ok(/^[a-z]+$/.test(key) && !keys.has(key), `${name}.${key} is a unique plain key`); keys.add(key);
+      assert.equal(typeof label, "string");
+      assert.ok(min < max && def >= min && def <= max, `${name}.${key} default is inside its range`);
+    }
+    // braces and brackets balance (the commonest slip when editing a shader by hand)
+    for (const [open, close] of ["{}", "()", "[]"]) assert.equal(sc.src.split(open).length, sc.src.split(close).length, `${name} balances ${open}${close}`);
+  }
+});

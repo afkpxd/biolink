@@ -61,6 +61,7 @@
   let me = { user: null }; // who is logged in, filled from /api/me
   let accent = P.accent;
   let level = 0; // smoothed bass hit level 0..1, shared by shader + CSS
+  let favSrc = null, favFor = "", favBusy = ""; // the tab icon: its picture, the colour it shows now, and the colour being applied
   let viewCount = null;
   const TUNE = { speed: 1, bright: 1, zoom: 1, react: 1, mouse: 1, vignette: 0.7, blur: 0 };
   const bgOwn = () => (P.bgs || {})[P.background] || {};
@@ -799,255 +800,14 @@
 
   // ── WebGL backgrounds ─────────────────────────────────────
   const mouse = { x: 0.5, y: 0.5, sx: 0.5, sy: 0.5 };
-  const SCENES = {
-    veins: { label: "Veins", opts: [["glow","Vein glow",0,3,1],["thick","Vein thickness",0.3,3,1],["haze","Background haze",0,3,1]], src: `vec3 scene(vec2 uv){
-vec2 p=uv*1.7+(m-.5)*.4;float tt=t*.07;
-vec2 q=vec2(fbm(p+tt),fbm(p+vec2(5.2,1.3)-tt));
-vec2 w=vec2(fbm(p+3.*q+vec2(1.7,9.2)+tt*1.3),fbm(p+3.*q+vec2(8.3,2.8)-tt));
-float f=fbm(p+3.5*w);
-vec3 col=vec3(.006)+(c1*smoothstep(.4,1.05,f)*.28+vec3(.05)*smoothstep(.3,.9,length(w))*.6)*K.z;
-float v=1.-abs(2.*fbm(p*1.25+2.6*w+vec2(0.,tt*2.))-1.);
-col+=(mix(c1,c2,pow(v,30./K.y))*pow(v,14./K.y)*(.55+2.2*a)+c3*pow(v,60./K.y)*(.25+1.4*a))*K.x;
-return col+c1*a*.1;}` },
-    nebula: { label: "Nebula", opts: [["dense","Cloud density",0.2,2.5,1],["stars","Stars",0,4,1],["swirl","Swirl",0,2,1]], src: `vec3 scene(vec2 uv){
-vec2 p=uv*1.5+(m-.5)*.35;float tt=t*.05;
-vec2 q=vec2(fbm(p+tt),fbm(p+vec2(5.2,1.3)-tt));
-vec2 w=vec2(fbm(p+3.*K.z*q+vec2(1.7,9.2)+tt*1.4),fbm(p+3.*K.z*q+vec2(8.3,2.8)-tt*1.1));
-float f=fbm(p+3.5*w);
-vec3 col=vec3(.012,.012,.03);
-col=mix(col,c1,min(1.,smoothstep(.25,.95,f)*.7*K.x));
-col=mix(col,c2,min(1.,smoothstep(.45,1.1,length(w))*.45*K.x));
-col=mix(col,c3,smoothstep(.3,.8,q.x*f*1.8)*.18);
-col*=.35+.5*f+.7*a;
-float s=hash(floor(gl_FragCoord.xy/2.));
-return col+step(.9982,s)*(.45+.55*sin(t*1.7+s*90.))*.7*K.y;}` },
-    smoke: { label: "Smoke", opts: [["thick","Thickness",0.5,1.8,1],["strands","Glowing strands",0,3,1],["rise","Rise speed",0,4,1]], src: `vec3 scene(vec2 uv){
-vec2 p=uv*1.3+(m-.5)*.3;float tt=t*.06;
-vec2 q=vec2(fbm(p*1.2+vec2(0.,-tt*2.*K.z)),fbm(p*1.2+vec2(4.1,2.7)+tt));
-vec2 w=vec2(fbm(p+2.5*q+vec2(1.7,9.2)-vec2(0.,tt*3.*K.z)),fbm(p+2.5*q+vec2(8.3,2.8)+tt));
-float d=fbm(p*1.5+3.*w-vec2(0.,tt*4.*K.z));
-float wisp=smoothstep(.32,.95,d*K.x);
-float thin=pow(1.-abs(2.*fbm(p*2.+2.*w+vec2(tt,-tt*5.*K.z))-1.),7.);
-vec3 col=vec3(.006)+vec3(.2,.2,.22)*wisp*wisp*(.4+d);
-col+=c1*wisp*(.16+.9*length(q-.5));
-col+=mix(c1,c2,d)*thin*(.15+wisp)*(.55+1.4*a)*K.y+c3*pow(wisp,5.)*.3;
-return col;}` },
-    magma: { label: "Magma", opts: [["width","Crack width",0.3,3,1],["plates","Plate size",0.5,2.5,1],["heat","Heat",0,2.5,1]], src: `vec3 voro(vec2 p,float tt){vec2 g=floor(p),f=fract(p);float d1=8.,d2=8.,id=0.;
-for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 o=vec2(float(i),float(j));
-vec2 h=vec2(hash(g+o),hash(g+o+17.3));vec2 c=.5+.4*sin(tt+6.2832*h);
-float d=length(o+c-f);if(d<d1){d2=d1;d1=d;id=h.x;}else if(d<d2)d2=d;}
-return vec3(d1,d2,id);}
-vec3 scene(vec2 uv){
-vec2 p=uv*2.4/K.y+(m-.5)*.3;float tt=t*.04;
-vec2 w=vec2(fbm(p+vec2(tt,0.)),fbm(p+vec2(5.2,1.3)-tt));
-vec2 pp=p+1.5*w;vec3 v=voro(pp,tt*5.);
-float crack=v.y-v.x;float heat=fbm(pp*.8-tt*3.)*K.z;
-float glow=smoothstep((.2+.14*heat)*K.x,0.,crack);
-float core=smoothstep(.05*K.x,0.,crack);
-vec3 crust=vec3(.022,.018,.018)*(.5+1.2*fbm(pp*5.))*smoothstep(0.,.3,crack);
-vec3 col=crust+c1*glow*glow*(.3+1.1*heat+a)+c2*core*(.5+1.2*heat)+c3*core*core*heat*.9;
-return col+c1*.07*smoothstep(.35,.95,heat);}` },
-    storm: { label: "Storm", opts: [["rate","Strike rate",0.2,3,1],["clouds","Cloud glow",0,2.5,1],["bolts","Bolt brightness",0,3,1]], src: `float bolt(vec2 p,float sd){
-float x=p.x+(fbm(vec2(p.y*1.4+sd*7.,sd))-.5)*1.2+(fbm(vec2(p.y*7.+sd*3.,sd*2.))-.5)*.16;
-return .0035/(abs(x)+.0035);}
-vec3 scene(vec2 uv){
-vec2 p=uv+(m-.5)*.15;float tt=t*.05;
-vec2 q=vec2(fbm(p*1.4+tt),fbm(p*1.4+vec2(5.2,1.3)-tt));
-float cl=fbm(p*1.6+2.5*q+vec2(tt*2.,0.));
-float edge=pow(1.-abs(2.*fbm(p*2.2+2.*q-tt)-1.),5.);
-vec3 col=vec3(.006)+(mix(vec3(.07,.07,.1),c1*.55,cl)*smoothstep(.25,.95,cl)+mix(c1,c2,cl)*edge*(.14+.5*a))*K.y;
-for(int i=0;i<3;i++){float fi=float(i);
-float ph=t*(.3+fi*.11)*K.x+fi*3.7;float k=floor(ph),fr=fract(ph);
-float sd=hash(vec2(k,fi*9.1));
-float on=step(.4,sd)*exp(-fr*4.5);
-float b=bolt(vec2(p.x-(sd-.5)*1.7,p.y),sd*10.+fi);
-col+=(mix(c1,c3,.65)*b+c1*b*b*.4)*K.z*(on+.07+a*.5*step(.5,sd));
-col+=mix(c1,c2,.3)*on*.22*cl;}
-return col;}` },
-    silk: { label: "Silk", opts: [["ribbons","Ribbon count",0.3,3,1],["sheen","Sheen",0,3,1],["wave","Waviness",0,2.5,1]], src: `vec3 scene(vec2 uv){
-vec2 p=uv*1.4+(m-.5)*.3;float tt=t*.08;
-vec2 w=vec2(fbm(p*.9+tt),fbm(p*.9+vec2(3.1,7.7)-tt));
-float f=p.y*1.2+2.4*K.z*w.x+.6*sin(p.x*1.3+tt*2.+w.y*3.);
-float bands=sin(f*13.*K.x+w.y*6.);
-float sheen=pow(.5+.5*bands,10.);
-float fold=.5+.5*sin(f*3.-tt*3.);
-vec3 col=vec3(.006)+c1*(.03+.2*fold*fold)*(.5+.5*bands);
-col+=(mix(c1,c2,fold)*sheen*(.3+.9*a)+c3*pow(sheen,5.)*.4)*K.y;
-return col*(.45+.8*fbm(p*2.+w*2.));}` },
-    ink: { label: "Ink", opts: [["lines","Line count",0.3,3,1],["weight","Line weight",0.3,3,1],["fill","Colour fill",0,4,1]], src: `vec3 scene(vec2 uv){
-vec2 p=uv*1.6+(m-.5)*.3;float tt=t*.05;
-for(int i=1;i<4;i++){float fi=float(i);
-p+=.35/fi*vec2(sin(p.y*1.7*fi+tt*3.+fi),cos(p.x*1.5*fi-tt*2.+fi*2.));}
-vec2 q=vec2(fbm(p+tt),fbm(p+vec2(5.2,1.3)-tt));
-float d=fbm(p*1.2+2.2*q);
-float iso=abs(fract(d*7.*K.x-tt)-.5);
-float line=pow(smoothstep(.1*K.y,0.,iso),2.);
-float hot=smoothstep(.4,.8,d);
-vec3 col=vec3(.006)+c1*hot*hot*.26*K.z+c2*(1.-hot)*d*.05;
-col+=mix(c1,c2,q.x)*line*(.32+1.1*hot+a)+c3*line*pow(hot,2.)*.8;
-return col;}` },
-    web: { label: "Neurons", opts: [["cells","Cell size",0.5,2.5,1],["lines","Line glow",0,3,1],["nodes","Node glow",0,3,1]], src: `vec3 voro(vec2 p,float tt){vec2 g=floor(p),f=fract(p);float d1=8.,d2=8.,id=0.;
-for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 o=vec2(float(i),float(j));
-vec2 h=vec2(hash(g+o),hash(g+o+17.3));vec2 c=.5+.4*sin(tt+6.2832*h);
-float d=length(o+c-f);if(d<d1){d2=d1;d1=d;id=h.x;}else if(d<d2)d2=d;}
-return vec3(d1,d2,id);}
-vec3 scene(vec2 uv){
-vec2 p=uv*3.2/K.x+(m-.5)*.4;float tt=t*.05;
-p+=.6*vec2(fbm(p*.6+tt),fbm(p*.6+vec2(5.2,1.3)-tt));
-vec3 v=voro(p,tt*8.);float e=v.y-v.x;
-float line=smoothstep(.09,0.,e),fine=smoothstep(.018,0.,e);
-float pulse=pow(.5+.5*sin(t*(.5+v.z)+v.z*40.),8.);
-float flow=pow(.5+.5*sin(v.x*18.-t*2.+v.z*20.),6.);
-vec3 col=vec3(.006)+(c1*line*(.1+.35*a)+mix(c1,c3,.55)*fine*(.35+.5*flow+a))*K.y;
-col+=mix(c1,c2,v.z)*smoothstep(.3,0.,v.x)*(.04+.5*pulse)*K.z;
-return col+c3*smoothstep(.06,0.,v.x)*(.25+pulse)*K.z;}` },
-    caustics: { label: "Deep water", opts: [["size","Ripple size",0.5,2.5,1],["sharp","Sharpness",0.4,2,1],["tint","Water tint",0,5,1]], src: `vec3 scene(vec2 uv){
-vec2 p=mod(uv*3.6/K.x+(m-.5)*.6,6.2832)-250.;vec2 i=p;float c=1.,tt=t*.3;
-for(int n=0;n<5;n++){float tn=tt*(1.-3.5/float(n+1));
-i=p+vec2(cos(tn-i.x)+sin(tn+i.y),sin(tn-i.y)+cos(tn+i.x));
-c+=1./length(vec2(p.x/(sin(i.x+tn)/.005),p.y/(cos(i.y+tn)/.005)));}
-c=1.17-pow(c/5.,1.4);float k=pow(abs(c),8.*K.y);
-float depth=.6+.4*fbm(uv*1.5+t*.03);
-vec3 col=vec3(.006)+c1*(.05*K.z+k*(.45+a))*depth+c2*k*k*.25+c3*pow(k,3.)*.45;
-return col;}` },
-    galaxy: { label: "Galaxy", opts: [["twist","Arm twist",0,3,1],["core","Core glow",0,3,1],["stars","Stars",0,4,1],["size","Size",0.5,2.5,1]], src: `vec3 scene(vec2 uv){
-vec2 u=(uv-(m-.5)*.2)/K.w;float rad=length(u),ang=atan(u.y,u.x),tt=t*.03;
-float sw=ang+rad*5.*K.x-tt*4.;
-vec2 sp=vec2(cos(sw),sin(sw))*rad*2.2;
-float dust=fbm(sp*2.+fbm(sp*3.+tt)*1.5);
-float arms=pow(.5+.5*cos(sw*2.),2.);
-float fall=exp(-rad*2.4);
-vec3 col=vec3(.005,.005,.012)+mix(c1,c2,dust)*arms*dust*fall*1.7*(.7+a);
-col+=(c3*exp(-rad*rad*160.)*(.5+.6*a)+mix(c1,c3,.3)*exp(-rad*9.)*.4)*K.y;
-col*=1.-.7*smoothstep(.5,.8,fbm(sp*4.-tt))*arms;
-float st=hash(floor(gl_FragCoord.xy/2.));
-return col+step(.997,st)*(.4+.6*sin(t*2.+st*80.))*.7*K.z;}` },
-    eclipse: { label: "Eclipse", opts: [["disc","Disc size",0.3,2.2,1],["corona","Corona length",0.3,3,1],["ring","Ring brightness",0,3,1]], src: `vec3 scene(vec2 uv){
-vec2 u=uv-(m-.5)*.15;float rad=length(u),tt=t*.05;
-float R=.2*K.x+.012*a;vec2 pc=u/max(rad,1e-4);
-float rays=fbm(pc*3.+vec2(tt,-tt)+fbm(pc*6.-tt)*.8);
-float fine=fbm(pc*14.+rad*2.-tt*2.);
-float o=max(rad-R,0.);
-float corona=exp(-o*(5.5-3.5*rays)/K.y)*(.3+.95*rays)*(.55+.45*fine);
-float ring=.005/(abs(rad-R)+.004);
-vec3 col=c1*corona*(.5+.8*a)+c2*corona*corona*.45+c3*ring*(.4+.6*rays)*K.z;
-col*=smoothstep(R-.004,R+.004,rad);
-float st=hash(floor(gl_FragCoord.xy/2.));
-return col+vec3(.004)+c1*.03*exp(-rad*2.)+step(.9985,st)*.5*smoothstep(R+.2,R+.6,rad);}` },
-    rain: { label: "Rain", opts: [["amount","Rain amount",0.2,2.5,1],["wind","Wind slant",-1.5,1.5,0],["mist","Mist",0,3,1],["len","Streak length",0.4,2.5,1]], src: `vec3 scene(vec2 uv){
-vec2 q=uv+(m-.5)*.12;
-float mist=fbm(q*1.4+vec2(t*.03,-t*.01))*.6+fbm(q*2.8-vec2(t*.05,0.))*.4;
-vec3 col=vec3(.005,.006,.011)+c1*.08*smoothstep(.1,.9,mist)*K.z*(.45+smoothstep(.4,-.6,q.y));
-col+=mix(c1,c2,.4)*.07*K.z*smoothstep(0.,-.6,q.y)*fbm(q*vec2(1.,3.)+t*.04);
-float sl=K.y*.35+.04;
-for(int i=0;i<4;i++){float fi=float(i);
-vec2 p=vec2(q.x+q.y*sl,q.y);
-float cols=16.+fi*20.;
-float x=p.x*cols,id=floor(x),fx=fract(x);
-float h=hash(vec2(id,fi*3.7));
-float yy=p.y*(.55+fi*.2)+t*(1.1+h*.9)*(.7+fi*.45)*.45+h*9.;
-float cell=floor(yy),y=fract(yy);
-float h2=hash(vec2(id*1.3+cell*7.1,fi+h*5.));
-float show=step(1.-.3*K.x*(1.+.12*fi),h2);
-float xc=.5+(h2-.5)*.4;
-float line=smoothstep(.05,0.,abs(fx-xc));
-float trail=exp(-y*6.5/K.w)*smoothstep(0.,.02,y);
-float ra=line*trail*show;
-col+=mix(c1,c3,.55)*ra*(.3+.22*fi)*(1.+a*.8);}
-return col;}` },
-    clouds: { label: "Clouds", opts: [["cover","Cloud cover",0.3,1.8,1],["wind","Wind speed",0,4,1],["sun","Sun glow",0,3,1],["size","Cloud size",0.5,2.5,1]], src: `vec3 scene(vec2 uv){
-vec2 par=(m-.5)*.18;
-vec3 col=mix(vec3(.004,.005,.015),mix(c1,c2,.5)*.3,smoothstep(.5,-.45,uv.y));
-vec2 sp=vec2(.35,-.3)+par*.5;
-float sd=length(uv-sp);
-col+=c2*exp(-sd*3.2)*.5*K.z*(1.+a*.4)+c3*exp(-sd*sd*60.)*.55*K.z;
-vec2 ld=normalize(sp-uv+1e-3);
-for(int i=0;i<3;i++){float fi=float(i);
-vec2 p=(uv+par*(1.+fi))*((1.05+fi*.85)/K.w)+vec2(t*.018*K.y*(1.+fi*.7),fi*5.3);
-float wr=fbm(p*.7+7.);
-float d=fbm(p+.6*wr),d2=fbm(p+ld*.09+.6*wr);
-float thr=.56-.2*(K.x-1.)+fi*.012;
-float dens=smoothstep(thr,thr+.2,d);
-float lit=clamp(.5+(d-d2)*11.,0.,1.);
-vec3 cc=mix(c1*.05+vec3(.004),mix(c2,c3,.55)*.95,lit*lit*(3.-2.*lit));
-cc+=c3*exp(-sd*2.)*.25*K.z*lit;
-float rim=smoothstep(0.,.35,dens)*(1.-smoothstep(.35,.8,dens));
-col=mix(col,cc+c3*rim*lit*.4*K.z,dens*(.9-fi*.12));}
-return col;}` },
-    mesh: { label: "Soft gradient", opts: [["flow","Movement",0,3,1],["soft","Softness",0.4,2,1],["light","Top light",0,2,1]], src: `vec3 scene(vec2 uv){
-float tt=t*.13*K.x;vec2 p=uv*.9+(m-.5)*.25;
-vec2 a1=vec2(sin(tt*1.1)*.5,cos(tt*.9)*.28)+vec2(-.2,.12),a2=vec2(cos(tt*.8+2.)*.5,sin(tt*1.2+1.)*.3)+vec2(.32,-.1),a3=vec2(sin(tt*.7+4.)*.45,cos(tt*1.)*.3)+vec2(-.05,-.22);
-float k=2./K.y;vec2 d1=p-a1,d2=p-a2,d3=p-a3;
-float w1=exp(-dot(d1,d1)*k),w2=exp(-dot(d2,d2)*k),w3=exp(-dot(d3,d3)*k);
-vec3 col=(c1*w1+c2*w2+c3*w3*.8)/(w1+w2+w3*.8+.0001);
-col+=(fbm(p*2.5+tt)-.5)*.05;
-col+=vec3(1.)*.12*K.z*smoothstep(-.1,.6,uv.y);
-return col;}` },
-    gradient: { label: "Gradient", opts: [["angle","Angle",0,6.28,1.2],["mix","Colour mix",0.3,1.8,1],["light","Light spot",0,2,1]], src: `vec3 scene(vec2 uv){
-vec2 d=vec2(cos(K.x),sin(K.x));float g=clamp(dot(uv,d)*K.y*.9+.5,0.,1.);
-vec3 col=mix(c1,c2,smoothstep(0.,1.,g));
-float s=length(uv-(m-.5)*vec2(r.x/r.y,1.)*.8);col=mix(col,c3,exp(-s*s*3.)*.32*K.z);
-return col+(fbm(uv*3.)-.5)*.015;}` },
-    bubbles: { label: "Bubbles", opts: [["rise","Rise speed",0,3,1],["size","Bubble size",0.5,2,1],["rays","Light rays",0,2,1]], src: `vec3 scene(vec2 uv){
-vec3 col=mix(c2*.5,c1*.95,smoothstep(-.6,.6,uv.y));
-float ray=sin((uv.x+uv.y*.55)*7.+t*.2)*.5+.5;ray*=exp(-pow((uv.x*.9+uv.y*.3),2.)*2.2);
-col+=c3*(.05+.08*ray)*K.z;
-for(int L=0;L<3;L++){float fl=float(L);float sc=(2.2+fl*1.8)/K.y;
-float x=uv.x*sc,id=floor(x);float h=hash(vec2(id,fl*7.1)),h2=hash(vec2(id+3.3,fl+1.7));
-float rad=(.12+.14*h2)/sc;float cx=(id+.3+.4*h)/sc+sin(t*.6+h*6.)*.012;
-float sp=(.05+.07*h2)*K.x*(1.-fl*.15);float cy=mod(t*sp+h*5.,1.5)-.75;
-vec2 q=uv-vec2(cx,cy);float d=length(q);
-float fill=smoothstep(rad,rad-.006,d);float rim=smoothstep(rad-.025/sc,rad,d)*fill;
-float hl=smoothstep(rad*.3,0.,length(q-vec2(-rad*.35,rad*.42)));
-float lit=1.-fl*.22;
-col+=(c3*rim*.75+c3*hl*.9+c1*fill*.12+c2*smoothstep(rad*.6,rad,d)*fill*.1)*lit*step(.3,h2+.25);}
-return col;}` },
-    sparkle: { label: "Sparkle", opts: [["stars","Star amount",0.3,2,1],["twinkle","Twinkle speed",0,3,1],["haze","Haze",0,2,1]], src: `vec3 scene(vec2 uv){
-vec3 col=mix(c2*.32,c1*.5,smoothstep(-.6,.6,uv.y+.12*sin(uv.x*2.+t*.15)));
-col*=.7+.3*K.z+.15*fbm(uv*2.+t*.04);
-for(int L=0;L<3;L++){float fl=float(L);float sc=4.2+fl*3.4;
-vec2 p=uv*sc+vec2(fl*7.3,-t*.02*(fl+1.)),id=floor(p),f=fract(p)-.5;
-float h=hash(id+fl*13.1),h2=hash(id+fl*5.7+9.1);
-if(h>1.-.34*K.x){vec2 o=(vec2(hash(id+1.3),hash(id+2.9))-.5)*.5;vec2 q=abs(f-o);
-float line=exp(-q.x*q.x*1100.)*exp(-q.y*(11.-fl*2.))+exp(-q.y*q.y*1100.)*exp(-q.x*(11.-fl*2.));
-float core=exp(-dot(q,q)*520.);float tw=.45+.55*sin(t*K.y*(1.+h2*2.5)+h2*40.);
-col+=mix(c3,c1,h2)*(line*.9+core)*tw*(1.1-fl*.25);}}
-return col;}` },
-    grid: { label: "Retro grid", opts: [["scroll","Scroll speed",0,3,1],["glow","Grid glow",0,3,1],["sun","Sun size",0.4,2,1]], src: `vec3 scene(vec2 uv){
-float hz=-.06;vec3 col=mix(c1*.85,c2*.22,smoothstep(hz,.6,uv.y));
-vec2 sp=vec2(0.,hz+.2);float sr=.2*K.z;float sd=length(uv-sp);
-float sun=smoothstep(sr,sr-.005,sd);
-float cut=step(sp.y,uv.y)+step(.5,fract((uv.y-hz)*(24.-14.*smoothstep(hz,hz+.4,uv.y))+t*.05))*step(uv.y,sp.y);
-vec3 sc=mix(c1,c3,smoothstep(sp.y-sr,sp.y+sr,uv.y));
-col=mix(col,sc,sun*min(1.,cut));
-col+=c1*exp(-sd*sd*14./(K.z*K.z))*.18;
-if(uv.y<hz){float z=1./(hz-uv.y);float X=uv.x*z,Z=z+t*K.x*.6;
-float gx=abs(fract(X*1.6)-.5),gz=abs(fract(Z*.5)-.5);
-float w=.05+.4/(1.+z*3.);float line=max(smoothstep(w,0.,gx),smoothstep(w,0.,gz));
-float fade=exp(-z*.07)*(1.-exp(-z*2.));
-vec3 g=mix(c2*.12,c1,line*fade*K.y);col=g+c1*line*fade*K.y*.4;col+=c1*exp(-(hz-uv.y)*14.)*.2*K.y;}
-return col;}` },
-    void: { label: "Void (off)", opts: [["glow","Glow",0,4,1],["size","Glow size",0.3,3,1],["fog","Fog",0,5,1]], src: `vec3 scene(vec2 uv){
-float d=length(uv-(m-.5)*vec2(r.x/r.y,1.));
-return vec3(.004)+c1*(.05+.12*a)*K.x*exp(-d*d*5./(K.y*K.y))+c2*.03*K.z*fbm(uv*2.+t*.05);}` },
-  };
+  // The scenes themselves (one shader each) and the code they share live in scenes.js.
+  const SCENES = window.BG.scenes;
   const bg = (() => {
     const cv = $("bg");
     const gl = cv.getContext("webgl", { antialias: false, powerPreference: "high-performance" });
     if (!gl) { cv.style.background = "#050505"; return { set() {}, colors() {}, snap() {}, thumb() { return ""; } }; }
-    const head = `precision highp float;
-uniform vec2 r;uniform float t;uniform vec2 m;uniform float a;uniform vec3 c1,c2,c3;uniform float zm,br,vg,im;uniform vec4 K;
-float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
-float fbm(vec2 p){float v=0.,s=.5;for(int i=0;i<5;i++){v+=s*noise(p);p=p*2.02+vec2(1.7,9.2);s*=.5;}return v;}
-`;
-    const tail = `
-void main(){vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;vec3 col=max(scene(uv/zm),0.)*br;
-col=col*1.15/(1.+.25*col);col*=max(0.,1.-vg*dot(uv,uv));
-col+=(hash(gl_FragCoord.xy+fract(t))-.5)/255.;
-// With an image behind, dark areas turn see-through and the light stays on top.
-float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(min(col,vec3(al)),al);}`; // soft highlights + dither against banding
+    const { head, tail, legacy } = window.BG;
+    const parts4 = (sc) => (sc.legacy ? legacy : { head, tail }); // scenes kept in their original form use the original toolkit
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const vsh = sh(gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}");
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -1088,7 +848,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       if (!cache[name]) {
         const pr = gl.createProgram();
         gl.attachShader(pr, vsh);
-        gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, head + SCENES[name].src + tail));
+        gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, parts4(SCENES[name]).head + SCENES[name].src + parts4(SCENES[name]).tail));
         gl.bindAttribLocation(pr, 0, "p");
         gl.linkProgram(pr);
         if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.warn(name, gl.getProgramInfoLog(pr)); curName = ""; return; }
@@ -1104,7 +864,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     let clock = 0, last = 0, slow = 0;
     function frame(now, once) {
       // Our own clock, so the speed slider slows or stops time without a jump.
-      const dms = Math.min(100, now - last);
+      const dms = Math.max(0, Math.min(100, now - last)); // never negative, whatever the timestamps do
       clock += dms / 1000 * tv("speed");
       last = now;
       // A machine that can't keep up gets a lower resolution rather than a stuttering page.
@@ -1161,7 +921,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         const g = tgl, scene = SCENES[name];
         if (!g || !scene) return "";
         const make = (type, src) => { const x = g.createShader(type); g.shaderSource(x, src); g.compileShader(x); return x; };
-        const pr = g.createProgram(), vs = make(g.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}"), fs = make(g.FRAGMENT_SHADER, head + scene.src + tail);
+        const pr = g.createProgram(), vs = make(g.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}"), fs = make(g.FRAGMENT_SHADER, parts4(scene).head + scene.src + parts4(scene).tail);
         g.attachShader(pr, vs); g.attachShader(pr, fs); g.bindAttribLocation(pr, 0, "p"); g.linkProgram(pr);
         if (g.getProgramParameter(pr, g.LINK_STATUS)) {
           g.useProgram(pr);
@@ -1208,80 +968,103 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   addEventListener("pointerdown", (e) => { if (!reduced && P.fx.click !== false && !panel.contains(e.target)) burst(e.clientX, e.clientY, 26, 6); });
   document.addEventListener("pointerleave", flat);
 
-  // A soft glow dot per colour, drawn once and stamped, which is much cheaper than a blurred shadow per particle.
-  const glow = {};
+  // ── particles: the floating things, seasonal weather, click sparks and the cursor's trail, all on one canvas ──
   const hexA = (h, a) => { const n = parseInt(String(h).replace("#", ""), 16) || 0; return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
-  const sprite = (col) => glow[col] || (glow[col] = (() => {
-    const z = 48, k = document.createElement("canvas"); k.width = k.height = z;
-    const g = k.getContext("2d"), r = g.createRadialGradient(z / 2, z / 2, 0, z / 2, z / 2, z / 2);
-    r.addColorStop(0, "rgba(255,255,255,.95)"); r.addColorStop(0.14, hexA(col, 0.95)); r.addColorStop(0.4, hexA(col, 0.32)); r.addColorStop(1, hexA(col, 0));
-    g.fillStyle = r; g.fillRect(0, 0, z, z);
-    return k;
-  })());
-  // trail: tiny and quick; spark: a click; the rest of the burst is a ring that opens from the click
+  // the colour moved k of the way toward white
+  const tint = (h, k, a = 1) => { const n = parseInt(String(h).replace("#", ""), 16) || 0, f = (s) => Math.round(((n >> s) & 255) * (1 - k) + 255 * k); return `rgba(${f(16)},${f(8)},${f(0)},${a})`; };
+  // Each shape is painted once per colour onto a small canvas and then stamped, which is far cheaper than drawing gradients for every particle.
+  let sprites = {}, spriteCount = 0;
+  const spr = (key, size, paint) => {
+    if (sprites[key]) return sprites[key];
+    if (++spriteCount > 90) { sprites = {}; spriteCount = 1; } // dragging a colour picker would otherwise pile these up
+    const k = document.createElement("canvas"); k.width = k.height = size;
+    const g = k.getContext("2d"); g.translate(size / 2, size / 2); paint(g, size / 2);
+    return (sprites[key] = k);
+  };
+  const disc = (g, R, stops) => { const r = g.createRadialGradient(0, 0, 0, 0, 0, R); stops.forEach(([o, c]) => r.addColorStop(o, c)); g.fillStyle = r; g.beginPath(); g.arc(0, 0, R, 0, 6.283); g.fill(); };
+  // a soft dot: white-hot middle, the colour around it, fading to nothing
+  const glowSpr = (c) => spr("g" + c, 64, (g, R) => disc(g, R, [[0, "rgba(255,255,255,.95)"], [0.12, hexA(c, 0.95)], [0.38, hexA(c, 0.3)], [1, hexA(c, 0)]]));
+  const snowSpr = () => spr("snow", 48, (g, R) => disc(g, R, [[0, "rgba(255,255,255,.95)"], [0.3, "rgba(255,255,255,.6)"], [1, "rgba(255,255,255,0)"]]));
+  // a four-point glint with a fainter diagonal flare
+  const starSpr = (c) => spr("s" + c, 128, (g, R) => {
+    disc(g, R * 0.55, [[0, hexA(c, 0.5)], [0.4, hexA(c, 0.16)], [1, hexA(c, 0)]]);
+    const ray = (len, wid, alpha) => { const r = g.createRadialGradient(0, 0, 0, 0, 0, len); r.addColorStop(0, `rgba(255,255,255,${alpha})`); r.addColorStop(0.3, tint(c, 0.5, alpha * 0.7)); r.addColorStop(1, hexA(c, 0)); g.fillStyle = r;
+      for (let i = 0; i < 2; i++) { g.beginPath(); g.moveTo(-len, 0); g.quadraticCurveTo(0, -wid * 0.25, 0, -wid); g.quadraticCurveTo(0, -wid * 0.25, len, 0); g.quadraticCurveTo(0, wid * 0.25, 0, wid); g.quadraticCurveTo(0, wid * 0.25, -len, 0); g.fill(); g.rotate(Math.PI / 2); } };
+    ray(R * 0.98, R * 0.09, 1); g.rotate(Math.PI / 4); ray(R * 0.42, R * 0.06, 0.7);
+    disc(g, R * 0.14, [[0, "rgba(255,255,255,1)"], [0.5, "rgba(255,255,255,.8)"], [1, "rgba(255,255,255,0)"]]);
+  });
+  // a soap bubble: clear body, bright rim, a highlight up and to the left, light coming through the bottom
+  const bubbleSpr = (c) => spr("b" + c, 112, (g, R0) => {
+    const R = R0 * 0.86, body = g.createRadialGradient(-R * 0.3, -R * 0.3, R * 0.05, 0, 0, R);
+    body.addColorStop(0, "rgba(255,255,255,.12)"); body.addColorStop(0.55, hexA(c, 0.04)); body.addColorStop(0.9, hexA(c, 0.26)); body.addColorStop(1, hexA(c, 0.05));
+    g.fillStyle = body; g.beginPath(); g.arc(0, 0, R, 0, 6.283); g.fill();
+    g.lineCap = "round";
+    g.strokeStyle = tint(c, 0.35, 0.85); g.lineWidth = 1.6; g.beginPath(); g.arc(0, 0, R - 1, 0, 6.283); g.stroke();
+    g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 2.6; g.beginPath(); g.arc(0, 0, R * 0.74, 3.55, 4.5); g.stroke();
+    g.strokeStyle = "rgba(255,255,255,.3)"; g.lineWidth = 1.8; g.beginPath(); g.arc(0, 0, R * 0.8, 0.45, 1.3); g.stroke();
+    g.fillStyle = "rgba(255,255,255,.9)"; g.beginPath(); g.ellipse(-R * 0.42, -R * 0.46, R * 0.11, R * 0.07, -0.7, 0, 6.283); g.fill();
+  });
+  const heartSpr = (c) => spr("h" + c, 96, (g, R0) => {
+    const R = R0 * 0.62, body = g.createLinearGradient(0, -R, 0, R); body.addColorStop(0, tint(c, 0.4)); body.addColorStop(0.6, hexA(c, 1)); body.addColorStop(1, tint(c, -0.0, 0.9));
+    g.shadowColor = c; g.shadowBlur = R0 * 0.3; g.fillStyle = body; g.beginPath(); g.moveTo(0, R * 0.95);
+    g.bezierCurveTo(-R * 1.45, R * 0.05, -R * 0.85, -R * 1.05, 0, -R * 0.38); g.bezierCurveTo(R * 0.85, -R * 1.05, R * 1.45, R * 0.05, 0, R * 0.95); g.fill();
+    g.shadowBlur = 0; g.fillStyle = "rgba(255,255,255,.45)"; g.beginPath(); g.ellipse(-R * 0.46, -R * 0.36, R * 0.2, R * 0.12, -0.6, 0, 6.283); g.fill();
+  });
+  // a petal: rounded at one end, pinched at the other, lighter toward its tip
+  const petalSpr = (c) => spr("p" + c, 64, (g, R0) => {
+    const R = R0 * 0.9, body = g.createLinearGradient(-R, 0, R, 0); body.addColorStop(0, hexA(c, 0.95)); body.addColorStop(1, tint(c, 0.45, 0.95));
+    g.fillStyle = body; g.beginPath(); g.moveTo(-R, 0); g.bezierCurveTo(-R * 0.5, -R * 0.75, R * 0.6, -R * 0.7, R, -R * 0.08); g.quadraticCurveTo(R * 0.82, 0, R, R * 0.08); g.bezierCurveTo(R * 0.6, R * 0.7, -R * 0.5, R * 0.75, -R, 0); g.fill();
+    g.strokeStyle = "rgba(255,255,255,.3)"; g.lineWidth = 1; g.beginPath(); g.moveTo(-R * 0.8, 0); g.quadraticCurveTo(0, -R * 0.08, R * 0.7, 0); g.stroke();
+  });
+  // a leaf: pointed at both ends, with a midrib and a few veins
+  const leafSpr = (c) => spr("l" + c, 72, (g, R0) => {
+    const R = R0 * 0.92, body = g.createLinearGradient(0, -R * 0.5, 0, R * 0.5); body.addColorStop(0, tint(c, 0.22)); body.addColorStop(1, hexA(c, 1));
+    g.fillStyle = body; g.beginPath(); g.moveTo(-R, 0); g.bezierCurveTo(-R * 0.4, -R * 0.72, R * 0.45, -R * 0.55, R, 0); g.bezierCurveTo(R * 0.45, R * 0.55, -R * 0.4, R * 0.72, -R, 0); g.fill();
+    g.strokeStyle = "rgba(0,0,0,.32)"; g.lineWidth = 1.1; g.beginPath(); g.moveTo(-R, 0); g.lineTo(R * 0.9, 0);
+    for (let i = -2; i <= 2; i++) { const x = i * R * 0.28; g.moveTo(x, 0); g.lineTo(x + R * 0.2, -R * 0.3); g.moveTo(x, 0); g.lineTo(x + R * 0.2, R * 0.3); }
+    g.stroke();
+  });
+  const stamp = (img, x, y, half, alpha, rot, sx, sy) => {
+    if (alpha <= 0.004 || half <= 0) return;
+    fxc.globalAlpha = alpha > 1 ? 1 : alpha;
+    if (!rot && sx === undefined) { fxc.drawImage(img, x - half, y - half, half * 2, half * 2); return; }
+    fxc.save(); fxc.translate(x, y); if (rot) fxc.rotate(rot); if (sx !== undefined) fxc.scale(sx, sy);
+    fxc.drawImage(img, -half, -half, half * 2, half * 2); fxc.restore();
+  };
+  const rnd = (a, b) => a + Math.random() * (b - a), oneOf = (list) => list[(Math.random() * list.length) | 0];
+  const AUTUMN = ["#d9531e", "#e8a317", "#b5381f", "#8c5a1c", "#c97a2b"], BLOSSOM = ["#ffc2d6", "#ffd9e6", "#ffffff", "#f7a8c4"];
+
+  // A click: sparks with tails, a flash, and two rings opening from the point. The cursor's trail is the same thing, tiny and quick.
   function burst(x, y, n, speed, trail) {
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, v = (trail ? 0.25 + Math.random() * 0.75 : 0.3 + Math.random() * 0.7) * speed;
-      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - (trail ? 0.15 : 0.5), g: trail ? 0.02 : 0.07, drag: trail ? 0.93 : 0.955, life: 1,
-        decay: trail ? 0.03 + Math.random() * 0.02 : 0.016 + Math.random() * 0.012, c: accent[trail ? [0, 0, 2][(Math.random() * 3) | 0] : (Math.random() * 3) | 0], s: trail ? 0.7 + Math.random() * 1.2 : 1 + Math.random() * 2.2 });
+      const ang = Math.random() * 6.283, v = (trail ? 0.25 + Math.random() * 0.75 : 0.2 + Math.pow(Math.random(), 0.6) * 0.9) * speed;
+      parts.push({ k: trail ? "trail" : "spark", x, y, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v - (trail ? 0.15 : 0.6), g: trail ? 0.02 : 0.085, drag: trail ? 0.93 : 0.952, life: 1,
+        decay: trail ? 0.03 + Math.random() * 0.02 : 0.014 + Math.random() * 0.016, c: accent[trail ? [0, 0, 2][(Math.random() * 3) | 0] : (Math.random() * 3) | 0], s: trail ? 0.7 + Math.random() * 1.2 : 1 + Math.random() * 2.2 });
     }
-    if (n >= 20) parts.push({ ring: true, x, y, r: 4, vr: speed * 1.6, life: 1, decay: 0.035, c: accent[0] });
+    if (n >= 20) parts.push({ k: "flash", x, y, life: 1, decay: 0.1, c: accent[2], s: speed * 8 },
+      { k: "ring", x, y, r: 4, vr: speed * 1.7, life: 1, decay: 0.034, c: accent[0] }, { k: "ring", x, y, r: 1, vr: speed * 0.85, life: 1, decay: 0.05, c: accent[2], thin: true });
   }
-  // One floating particle of the chosen kind. They share the ember motion (sway, twinkle, fade-in) with their own start and shape.
-  function spawn(kind) {
-    const W = innerWidth, H = innerHeight, depth = 0.5 + Math.random(), col = () => accent[(Math.random() * 3) | 0];
-    const base = { g: 0, drag: 1, life: 1, ember: true, ph: Math.random() * 6.283, age: 0, rot: Math.random() * 6.283, vr: (Math.random() - 0.5) * 0.04 };
-    if (kind === "sparkles") parts.push({ ...base, x: Math.random() * W, y: Math.random() * H, vx: 0, vy: -0.05, decay: 0.006 + Math.random() * 0.006, c: col(), s: 2 + Math.random() * 4, shape: "star", still: true });
-    else if (kind === "bubbles") parts.push({ ...base, x: Math.random() * W, y: H + 20, vx: 0, vy: -(0.35 + Math.random() * 0.9) * depth, decay: 0.0016 + Math.random() * 0.002, c: col(), s: 5 + Math.random() * 13 * depth, shape: "bubble", still: true });
-    else if (kind === "petals") parts.push({ ...base, x: Math.random() * (W + 120) - 60, y: -14, vx: 0.3 + Math.random() * 0.5, vy: (0.5 + Math.random() * 0.9) * depth, decay: 0.0022 + Math.random() * 0.002, c: Math.random() < 0.7 ? accent[0] : accent[2], s: 4 + Math.random() * 5, shape: "petal", vr: (Math.random() - 0.5) * 0.08 });
-    else if (kind === "ash") parts.push({ ...base, x: Math.random() * (W + 80) - 40, y: -8, vx: 0.15 + Math.random() * 0.3, vy: (0.25 + Math.random() * 0.6) * depth, decay: 0.002 + Math.random() * 0.002, c: accent[2], s: 0.8 + Math.random() * 1.8, shape: "ash" });
-    else if (kind === "hearts") parts.push({ ...base, x: Math.random() * W, y: H + 20, vx: 0, vy: -(0.4 + Math.random() * 0.8) * depth, decay: 0.002 + Math.random() * 0.002, c: Math.random() < 0.6 ? accent[0] : accent[1], s: 4 + Math.random() * 6 * depth, shape: "heart", vr: 0 });
-    else parts.push({ ...base, x: Math.random() * W, y: H + 8, vx: (Math.random() - 0.5) * 0.4, vy: -(0.5 + Math.random() * 1.4) * depth,
-      decay: 0.0025 + Math.random() * 0.0035, c: col(), s: (0.7 + Math.random() * 1.4) * depth });
+  // One floating particle of the chosen kind. z is how near it is: nearer ones are bigger, faster and brighter.
+  function spawn(kind, season) {
+    const W = innerWidth, H = innerHeight, z = rnd(0.45, 1.5);
+    const p = { k: kind, amb: true, season: !!season, z, life: 1, age: 0, ph: Math.random() * 6.283, rot: Math.random() * 6.283, vr: 0, vx: 0, vy: 0 };
+    if (kind === "sparkles") Object.assign(p, { x: rnd(0, W), y: rnd(0, H), decay: rnd(0.005, 0.011), c: oneOf(accent), s: rnd(4, 9) * z, rot: rnd(-0.25, 0.25) });
+    else if (kind === "bubbles") Object.assign(p, { x: rnd(0, W), y: H + 30, vy: -rnd(0.35, 1.1) * z, decay: rnd(0.0014, 0.003), c: oneOf(accent), s: rnd(5, 16) * z });
+    else if (kind === "petals" || kind === "blossom") Object.assign(p, { k: "petals", x: rnd(-60, W + 60), y: -16, vx: rnd(0.2, 0.7), vy: rnd(0.5, 1.3) * z, decay: rnd(0.002, 0.0038),
+      c: kind === "blossom" ? oneOf(BLOSSOM) : Math.random() < 0.7 ? accent[0] : accent[2], s: rnd(5, 9) * z, vr: rnd(-0.04, 0.04), flip: rnd(0.03, 0.09) });
+    else if (kind === "leaves") Object.assign(p, { x: rnd(-40, W + 120), y: -16, vx: rnd(0.3, 1), vy: rnd(0.6, 1.4) * z, decay: rnd(0.0018, 0.0034), c: oneOf(AUTUMN), s: rnd(6, 11) * z, vr: rnd(-0.05, 0.05), flip: rnd(0.03, 0.08) });
+    else if (kind === "ash") Object.assign(p, { x: rnd(-40, W + 40), y: -8, vx: rnd(0.1, 0.4), vy: rnd(0.2, 0.8) * z, decay: rnd(0.0018, 0.0036), c: accent[2], s: rnd(0.9, 2.8) * z, vr: rnd(-0.05, 0.05), flip: rnd(0.04, 0.1), hot: Math.random() < 0.16 });
+    else if (kind === "hearts") Object.assign(p, { x: rnd(0, W), y: H + 24, vy: -rnd(0.4, 1.1) * z, decay: rnd(0.002, 0.004), c: Math.random() < 0.6 ? accent[0] : accent[1], s: rnd(6, 12) * z });
+    else if (kind === "snow") Object.assign(p, { x: rnd(-80, W + 80), y: -12, vx: rnd(-0.1, 0.3), vy: rnd(0.4, 1.2) * z, decay: rnd(0.0014, 0.0028), c: "#ffffff", s: rnd(1.4, 3.6) * z });
+    else if (kind === "fireflies") Object.assign(p, { x: rnd(0, W), y: rnd(H * 0.3, H), decay: rnd(0.0022, 0.004), c: Math.random() < 0.8 ? "#d8ff5a" : "#fff2a0", s: rnd(1.6, 3.2), dir: rnd(0, 6.283) });
+    else Object.assign(p, { k: "embers", x: rnd(0, W), y: H + 10, vx: rnd(-0.2, 0.2), vy: -rnd(0.5, 1.7) * z, decay: rnd(0.0016, 0.0042), c: accent[[0, 0, 1, 2][(Math.random() * 4) | 0]], s: rnd(0.9, 2.3) * z });
+    // things that fall or float up live long enough to cross most of the screen, fading out somewhere along the way
+    if (p.k !== "embers" && p.vy) p.decay = Math.abs(p.vy) / (H * rnd(0.7, 1.25));
+    parts.push(p);
   }
-  // Seasonal weather: natural colours (not the page's), falling or drifting on its own, separate from the chosen particles.
+  // Seasonal weather: natural colours (not the page's), separate from the chosen particles.
   const seasonNow = () => { const m = new Date().getMonth(); return m === 11 || m < 2 ? "snow" : m < 5 ? "blossom" : m < 8 ? "fireflies" : "leaves"; };
   const seasonKind = () => { const k = document.body.dataset.season || "auto"; return k === "off" ? "" : k === "auto" ? seasonNow() : k; };
-  function spawnSeason(kind) {
-    const W = innerWidth, H = innerHeight, depth = 0.5 + Math.random();
-    const base = { g: 0, drag: 1, life: 1, ember: true, season: true, ph: Math.random() * 6.283, age: 0, rot: Math.random() * 6.283, vr: (Math.random() - 0.5) * 0.05 };
-    if (kind === "snow") parts.push({ ...base, x: Math.random() * (W + 80) - 40, y: -10, vx: 0.1 + Math.random() * 0.25, vy: (0.35 + Math.random() * 0.8) * depth, decay: 0.0016 + Math.random() * 0.0014, c: "#ffffff", s: 1.2 + Math.random() * 2.6 * depth, shape: "snow" });
-    else if (kind === "leaves") parts.push({ ...base, x: Math.random() * (W + 160) - 40, y: -14, vx: 0.5 + Math.random() * 0.7, vy: (0.5 + Math.random() * 0.9) * depth, decay: 0.002 + Math.random() * 0.0016,
-      c: ["#d9531e", "#e8a317", "#b5381f", "#8c5a1c", "#c97a2b"][(Math.random() * 5) | 0], s: 5 + Math.random() * 5 * depth, shape: "leaf", vr: (Math.random() - 0.5) * 0.1 });
-    else if (kind === "blossom") parts.push({ ...base, x: Math.random() * (W + 120) - 60, y: -12, vx: 0.3 + Math.random() * 0.5, vy: (0.4 + Math.random() * 0.8) * depth, decay: 0.002 + Math.random() * 0.0018,
-      c: ["#ffc2d6", "#ffd9e6", "#ffffff", "#f7a8c4"][(Math.random() * 4) | 0], s: 3.5 + Math.random() * 4, shape: "petal" });
-    else parts.push({ ...base, x: Math.random() * W, y: H * (0.35 + Math.random() * 0.65), vx: (Math.random() - 0.5) * 0.3, vy: (Math.random() - 0.5) * 0.25, decay: 0.0028 + Math.random() * 0.002, c: Math.random() < 0.8 ? "#d8ff5a" : "#fff2a0", s: 0.9 + Math.random() * 1.1 }); // fireflies glow in place
-  }
-  function drawShape(p, alpha) {
-    const r = p.s;
-    fxc.save(); fxc.translate(p.x, p.y); fxc.rotate(p.rot || 0); fxc.globalAlpha = alpha;
-    if (p.shape === "star") {
-      fxc.drawImage(sprite(p.c), -r * 2.2, -r * 2.2, r * 4.4, r * 4.4);
-      fxc.fillStyle = "#fff"; fxc.beginPath(); fxc.moveTo(0, -r * 1.5);
-      fxc.quadraticCurveTo(r * 0.14, -r * 0.14, r * 1.5, 0); fxc.quadraticCurveTo(r * 0.14, r * 0.14, 0, r * 1.5);
-      fxc.quadraticCurveTo(-r * 0.14, r * 0.14, -r * 1.5, 0); fxc.quadraticCurveTo(-r * 0.14, -r * 0.14, 0, -r * 1.5); fxc.fill();
-    } else if (p.shape === "bubble") {
-      fxc.strokeStyle = p.c; fxc.lineWidth = 1.3; fxc.beginPath(); fxc.arc(0, 0, r, 0, 6.283); fxc.stroke();
-      fxc.fillStyle = hexA(p.c, 0.07); fxc.fill();
-      fxc.strokeStyle = "rgba(255,255,255,.85)"; fxc.lineWidth = 1.5; fxc.beginPath(); fxc.arc(0, 0, r * 0.68, 3.5, 4.5); fxc.stroke();
-      fxc.fillStyle = "rgba(255,255,255,.7)"; fxc.beginPath(); fxc.arc(-r * 0.4, -r * 0.42, Math.max(1, r * 0.13), 0, 6.283); fxc.fill();
-    } else if (p.shape === "petal") {
-      fxc.fillStyle = p.c; fxc.beginPath(); fxc.ellipse(0, 0, r, r * 0.55, 0, 0, 6.283); fxc.fill();
-      fxc.fillStyle = "rgba(255,255,255,.18)"; fxc.beginPath(); fxc.ellipse(-r * 0.2, -r * 0.1, r * 0.5, r * 0.2, 0, 0, 6.283); fxc.fill();
-    } else if (p.shape === "ash") {
-      fxc.fillStyle = p.c; fxc.beginPath(); fxc.ellipse(0, 0, r, r * 0.7, 0, 0, 6.283); fxc.fill();
-    } else if (p.shape === "snow") {
-      fxc.fillStyle = "#fff"; fxc.globalAlpha = alpha * 0.85; fxc.beginPath(); fxc.arc(0, 0, r, 0, 6.283); fxc.fill();
-    } else if (p.shape === "leaf") {
-      fxc.fillStyle = p.c; fxc.beginPath(); fxc.moveTo(-r, 0); fxc.quadraticCurveTo(0, -r * 0.95, r, 0); fxc.quadraticCurveTo(0, r * 0.95, -r, 0); fxc.fill();
-      fxc.strokeStyle = "rgba(0,0,0,.28)"; fxc.lineWidth = 0.8; fxc.beginPath(); fxc.moveTo(-r, 0); fxc.lineTo(r * 0.85, 0); fxc.stroke();
-    } else if (p.shape === "heart") {
-      fxc.fillStyle = p.c; fxc.beginPath(); fxc.moveTo(0, r * 0.9);
-      fxc.bezierCurveTo(-r * 1.3, r * 0.1, -r * 0.8, -r * 0.9, 0, -r * 0.35); fxc.bezierCurveTo(r * 0.8, -r * 0.9, r * 1.3, r * 0.1, 0, r * 0.9); fxc.fill();
-      fxc.fillStyle = "rgba(255,255,255,.35)"; fxc.beginPath(); fxc.arc(-r * 0.45, -r * 0.35, r * 0.18, 0, 6.283); fxc.fill();
-    }
-    fxc.restore();
-  }
   let lastFx = performance.now();
   function drawFx(now) {
     const dt = Math.min(3, (now - lastFx) / 16.667 || 1); lastFx = now;
@@ -1291,43 +1074,90 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       tl.rx += (tl.tx - tl.rx) * ease; tl.ry += (tl.ty - tl.ry) * ease;
       root.style.setProperty("--rx", `${tl.rx.toFixed(2)}deg`); root.style.setProperty("--ry", `${tl.ry.toFixed(2)}deg`);
     }
+    const W = innerWidth, H = innerHeight;
     fxc.setTransform(dpr, 0, 0, dpr, 0, 0);
-    fxc.clearRect(0, 0, innerWidth, innerHeight);
-    fxc.globalCompositeOperation = "lighter";
-    // embers drift up from the bottom, thicker on the beat; each sways on its own and twinkles
+    fxc.clearRect(0, 0, W, H);
+    const wind = Math.sin(now * 0.00031) * 0.5 + Math.sin(now * 0.00083 + 1.7) * 0.3; // slow gusts, shared by everything that falls
+    // the chosen particles come thicker on the beat
     const emb = amount("amt", "embers"), kind = document.body.dataset.particles || "embers";
     const want = (0.18 + level * 0.6) * emb * dt * (kind === "embers" ? 1 : 0.6);
     for (let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0); n > 0 && !reduced && P.fx.embers && parts.length < 220 * Math.max(1, emb); n--) spawn(kind);
     const season = reduced ? "" : seasonKind(), sAmt = amount("amt", "season");
-    if (season && sAmt > 0) { const w = 0.1 * sAmt * dt; for (let n = Math.floor(w) + (Math.random() < w % 1 ? 1 : 0); n > 0 && parts.length < 260 * Math.max(1, sAmt); n--) spawnSeason(season); }
+    if (season && sAmt > 0) { const w = 0.1 * sAmt * dt; for (let n = Math.floor(w) + (Math.random() < w % 1 ? 1 : 0); n > 0 && parts.length < 260 * Math.max(1, sAmt); n--) spawn(season, true); }
     for (let i = parts.length - 1; i >= 0; i--) {
       const p = parts[i];
       p.life -= p.decay * dt;
-      if (p.life <= 0 || (p.ember && !p.season && !P.fx.embers)) { parts.splice(i, 1); continue; }
-      if (p.ring) {
-        p.r += p.vr * dt; p.vr *= Math.pow(0.93, dt);
-        fxc.globalAlpha = Math.max(0, p.life) * 0.7; fxc.strokeStyle = p.c; fxc.lineWidth = 1 + p.life * 2;
-        fxc.beginPath(); fxc.arc(p.x, p.y, p.r, 0, 6.283); fxc.stroke();
-        continue;
+      if (p.life <= 0 || (p.amb && ((!p.season && !P.fx.embers) || p.y < -80 || p.y > H + 90 || p.x < -160 || p.x > W + 160))) {
+        if (p.k === "bubbles" && p.life <= 0 && p.y > 0) parts.push({ k: "ring", x: p.x, y: p.y, r: p.s * 0.9, vr: 0.55, life: 1, decay: 0.09, c: p.c, thin: true }); // it pops
+        parts.splice(i, 1); continue;
       }
-      let alpha = Math.min(1, p.life * 1.5);
-      if (p.ember) {
-        p.age += dt;
-        p.vx += Math.sin(p.age * 0.035 + p.ph) * (p.shape ? 0.012 : 0.018) * dt;
-        p.rot += (p.vr || 0) * dt;
-        alpha *= Math.min(1, p.age / 24) * (p.shape === "star" ? 0.5 + 0.5 * Math.sin(p.age * 0.12 + p.ph) : p.shape ? 0.9 : 0.7 + 0.3 * Math.sin(p.age * 0.13 + p.ph));
-      }
-      p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.g * dt; const d = Math.pow(p.drag, dt); p.vx *= d; if (!p.ember) p.vy *= d;
-      if (p.shape) {
-        if (p.still) { p.vx *= 0.9; p.vy = p.shape === "star" ? -0.03 : p.vy; }
-        fxc.globalCompositeOperation = p.shape === "petal" || p.shape === "ash" || p.shape === "leaf" || p.shape === "snow" ? "source-over" : "lighter";
-        drawShape(p, alpha);
-        continue;
-      }
-      const r = p.s * (p.ember ? 3.4 : 2.4 + p.life * 2);
+      p.age = (p.age || 0) + dt;
+      const fade = p.amb ? Math.min(1, p.age / 24) * Math.min(1, p.life * 4) : 1;
       fxc.globalCompositeOperation = "lighter";
-      fxc.globalAlpha = alpha;
-      fxc.drawImage(sprite(p.c), p.x - r, p.y - r, r * 2, r * 2);
+      switch (p.k) {
+        case "embers": { // glowing motes that rise, sway, flicker and leave a faint tail
+          p.vx += (Math.sin(p.age * 0.03 + p.ph) * 0.02 + wind * 0.003) * dt; p.vx *= Math.pow(0.992, dt);
+          p.x += p.vx * dt; p.y += p.vy * dt;
+          const fl = 0.75 + 0.25 * Math.sin(p.age * 0.23 + p.ph * 3), r = p.s * (3.6 + level * 1.6), al = fade * fl * Math.min(1, 0.7 + 0.4 * p.z), g = glowSpr(p.c);
+          stamp(g, p.x - p.vx * 4, p.y - p.vy * 4, r * 0.7, al * 0.35); stamp(g, p.x, p.y, r, al);
+          break; }
+        case "sparkles": { // glints that swell and fade where they are
+          const up = 0.5 + 0.5 * Math.sin(p.age * 0.07 + p.ph); // breathes in and out, never quite gone
+          stamp(starSpr(p.c), p.x, p.y, p.s * (1.3 + 2.3 * up), fade * (0.2 + 0.8 * up * up), p.rot + p.age * 0.002);
+          break; }
+        case "bubbles": { // rise with a wobble, and pop at the end
+          p.x += (Math.sin(p.age * 0.025 + p.ph) * 0.35 + wind * 0.15) * dt; p.y += p.vy * dt;
+          const wob = Math.sin(p.age * 0.12 + p.ph) * 0.06;
+          stamp(bubbleSpr(p.c), p.x, p.y, p.s * 1.16, fade * 0.92, 0, 1 + wob, 1 - wob);
+          break; }
+        case "petals": case "leaves": { // fall, swing with the wind and tumble end over end
+          p.rot += p.vr * dt; p.fa = (p.fa || 0) + p.flip * dt;
+          p.x += (p.vx + Math.sin(p.age * 0.02 + p.ph) * 0.7 + wind * 1.1 * p.z) * dt; p.y += p.vy * (0.8 + 0.3 * Math.sin(p.age * 0.04 + p.ph)) * dt;
+          const sy = Math.cos(p.fa);
+          fxc.globalCompositeOperation = "source-over";
+          stamp(p.k === "leaves" ? leafSpr(p.c) : petalSpr(p.c), p.x, p.y, p.s * 1.25, fade * (0.75 + 0.25 * Math.abs(sy)), p.rot, 1, Math.abs(sy) < 0.12 ? 0.12 : sy);
+          break; }
+        case "ash": { // light flakes turning as they drift down
+          p.rot += p.vr * dt; p.fa = (p.fa || 0) + p.flip * dt;
+          p.x += (p.vx + Math.sin(p.age * 0.03 + p.ph) * 0.4 + wind * 0.8) * dt; p.y += p.vy * dt;
+          fxc.globalCompositeOperation = "source-over"; fxc.globalAlpha = fade * 0.8; fxc.fillStyle = p.c;
+          fxc.save(); fxc.translate(p.x, p.y); fxc.rotate(p.rot); fxc.scale(1, Math.max(0.15, Math.abs(Math.cos(p.fa))));
+          fxc.beginPath(); fxc.ellipse(0, 0, p.s, p.s * 0.6, 0, 0, 6.283); fxc.fill(); fxc.restore();
+          if (p.hot) { fxc.globalCompositeOperation = "lighter"; stamp(glowSpr(accent[0]), p.x, p.y, p.s * 3.2, fade * (0.35 + 0.3 * Math.sin(p.age * 0.2 + p.ph))); } // a few are still glowing
+          break; }
+        case "hearts": { // float up, rocking, and swell with the beat
+          p.x += Math.sin(p.age * 0.03 + p.ph) * 0.4 * dt; p.y += p.vy * dt;
+          stamp(heartSpr(p.c), p.x, p.y, p.s * 1.5 * (1 + level * 0.18 + 0.04 * Math.sin(p.age * 0.1 + p.ph)), fade * 0.9, Math.sin(p.age * 0.02 + p.ph) * 0.25);
+          break; }
+        case "snow": { // near flakes are big and soft, far ones small and sharp
+          p.x += (p.vx + wind * 1.3 * p.z + Math.sin(p.age * 0.03 + p.ph) * 0.3) * dt; p.y += p.vy * dt;
+          stamp(snowSpr(), p.x, p.y, p.s * (p.z > 1.25 ? 2.6 : 1.6), fade * (p.z > 1.25 ? 0.45 : 0.9));
+          break; }
+        case "fireflies": { // wander, and light up now and then
+          p.dir += rnd(-0.12, 0.12) * dt; p.x += Math.cos(p.dir) * 0.3 * dt; p.y += Math.sin(p.dir) * 0.22 * dt;
+          const b = Math.pow(Math.max(0, Math.sin(p.age * 0.035 + p.ph)), 3);
+          stamp(glowSpr(p.c), p.x, p.y, p.s * (3 + 5 * b), fade * (0.2 + 0.8 * b));
+          break; }
+        case "spark": { // a click's sparks: thrown out, pulled down, each drawing a short tail
+          const ox = p.x, oy = p.y, d = Math.pow(p.drag, dt);
+          p.vy += p.g * dt; p.vx *= d; p.vy *= d; p.x += p.vx * dt; p.y += p.vy * dt;
+          const al = Math.min(1, p.life * 1.6);
+          fxc.globalAlpha = al * 0.8; fxc.strokeStyle = p.c; fxc.lineWidth = p.s * (0.4 + p.life * 0.8); fxc.lineCap = "round";
+          fxc.beginPath(); fxc.moveTo(ox - p.vx * 1.5, oy - p.vy * 1.5); fxc.lineTo(p.x, p.y); fxc.stroke();
+          stamp(glowSpr(p.c), p.x, p.y, p.s * (1.6 + p.life * 1.8), al);
+          break; }
+        case "trail": {
+          const d = Math.pow(p.drag, dt);
+          p.vy += p.g * dt; p.vx *= d; p.vy *= d; p.x += p.vx * dt; p.y += p.vy * dt;
+          stamp(glowSpr(p.c), p.x, p.y, p.s * (1.2 + p.life * 2.2), Math.min(1, p.life * 1.5));
+          break; }
+        case "ring": {
+          p.r += p.vr * dt; p.vr *= Math.pow(0.93, dt);
+          fxc.globalAlpha = Math.max(0, p.life) * (p.thin ? 0.5 : 0.7); fxc.strokeStyle = p.c; fxc.lineWidth = p.thin ? 1 : 1 + p.life * 2.5;
+          fxc.beginPath(); fxc.arc(p.x, p.y, p.r, 0, 6.283); fxc.stroke();
+          break; }
+        case "flash": stamp(glowSpr(p.c), p.x, p.y, p.s * (1.5 - p.life * 0.6), p.life * 0.5); break;
+      }
     }
     fxc.globalAlpha = 1; fxc.globalCompositeOperation = "source-over";
     requestAnimationFrame(drawFx);
@@ -2446,13 +2276,13 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     return [c1, c2, c3];
   }
   // The little "af" on the browser tab, tinted to the page's main colour: the same picture, with every visible pixel recoloured.
-  let favSrc = null, favFor = "";
   async function tintFavicon(color) {
-    if (!/^#[0-9a-f]{6}$/i.test(color) || favFor === color) return;
-    favFor = color;
+    if (!/^#[0-9a-f]{6}$/i.test(color) || favFor === color || favBusy === color) return;
+    favBusy = color;
     try {
       favSrc = favSrc || (await loadImage("/favicon.png"));
-      if (!favSrc) return;
+      if (!favSrc || favBusy !== color) return; // a newer colour came in while the picture was loading
+      favFor = color;
       const c = document.createElement("canvas"), w = (c.width = favSrc.naturalWidth || 64), h = (c.height = favSrc.naturalHeight || 64), g = c.getContext("2d");
       g.drawImage(favSrc, 0, 0, w, h);
       g.globalCompositeOperation = "source-atop";
@@ -2461,17 +2291,19 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       document.querySelectorAll('link[rel="icon"]').forEach((l) => l.remove());
       const l = document.createElement("link"); l.rel = "icon"; l.type = "image/png"; l.href = c.toDataURL("image/png");
       document.head.append(l);
-    } catch {}
+    } catch {} finally { if (favBusy === color) favBusy = ""; }
   }
 
   // ── link preview: a picture of this page for Discord and other embeds ──
-  const loadImage = (src) => new Promise((resolve) => {
-    if (!src) return resolve(null);
-    const img = new Image();
-    if (/^https?:/i.test(src)) img.crossOrigin = "anonymous"; // without this a foreign picture would block saving the canvas
-    img.onload = () => resolve(img); img.onerror = () => resolve(null);
-    img.src = src;
-  });
+  function loadImage(src) { // a function (not a const) so it can be used by code that runs earlier in the page's start-up
+    return new Promise((resolve) => {
+      if (!src) return resolve(null);
+      const img = new Image();
+      if (/^https?:/i.test(src)) img.crossOrigin = "anonymous"; // without this a foreign picture would block saving the canvas
+      img.onload = () => resolve(img); img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
   // The card is drawn from the page's own choices: card style, corner roundness, picture shape and ring, name effect, fonts
   // (including an uploaded one), button style and the first few link buttons, so the picture matches what visitors see.
   async function makePreview() {

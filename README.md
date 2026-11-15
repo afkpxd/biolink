@@ -139,3 +139,8 @@ Each person opens Settings → Connections → Last.fm, pastes their profile lin
 ## Settings layout
 
 Every settings tab is a short list of folds (one open at a time). **Profile** (identity, what's shown), **Links** (buttons, social icons, embeds, Discord suggestions), **Style** (the card's look: colours, card, corners, picture, name, text, buttons, activity panel), **Scene** (background, picture behind, overlays and weather, cursor, intro, entrance), **Music** (track, loudness, lyrics), **Connections** (Discord, Twitch, Steam, Last.fm), **Library** (setups, share, starter looks, history), **Account**. Style and Scene each have a search box.
+
+## Backgrounds and particles
+
+- **Backgrounds** live in `public/scenes.js`: one WebGL fragment shader per scene, on a shared toolkit (gradient noise, fbm, Voronoi with true edge distances, a star field) and a shared finish (soft highlight roll-off, edge darkening, dither). The comment at the top of that file lists what a scene can use. To add one, add an entry with a label, up to four sliders and a `vec3 scene(vec2 uv)`; it then appears in Settings → Scene by itself.
+- **Particles** (embers, sparkles, bubbles, petals, ash, hearts, the seasonal weather, click sparks and the cursor trail) are drawn on one 2D canvas in `public/app.js`. Each shape is painted once per colour and stamped, things have depth (near ones bigger, faster, brighter), falling things share a slowly changing wind, and bubbles pop.
