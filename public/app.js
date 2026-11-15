@@ -2707,11 +2707,18 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   applyUi();
   if (lightQuery.addEventListener) lightQuery.addEventListener("change", applyUi);
 
+  // ── install as an app (desktop and phone): the browser offers it once the page qualifies, and we keep that offer for a button ──
+  let installOffer = null;
+  const isInstalled = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installOffer = e; document.dispatchEvent(new Event("installoffer")); });
+  addEventListener("appinstalled", () => { installOffer = null; document.dispatchEvent(new Event("installoffer")); });
+  if ("serviceWorker" in navigator && !EMBED && !JOIN && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
   // ── what's new ─────────────────────────────────────────────
   // Each entry: a settings section, when its items were added, and which items ("*" = the whole section). An item is new for
   // someone while it was added after the last time they opened that section; before they have opened it, after their
   // starting point (everybody 6am on 14 Nov 2026 UTC, except the admin, who only gets what came with the new styles).
-  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z", T_SHARE = "2026-11-14T17:40:00Z", T_NEW3 = "2026-11-14T21:38:00Z", T_NEW4 = "2026-11-14T21:50:00Z";
+  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z", T_SHARE = "2026-11-14T17:40:00Z", T_NEW3 = "2026-11-14T21:38:00Z", T_NEW4 = "2026-11-14T21:50:00Z", T_NEW5 = "2026-11-15T01:20:00Z";
   const NAME_FONTS_NEW = ["Syncopate", "Michroma", "Audiowide", "Bungee", "Fredoka", "Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Cinzel", "Cinzel Decorative", "UnifrakturCook", "Pirata One"];
   const TEXT_FONTS_NEW = ["Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Fredoka", "Cormorant Garamond", "IM Fell English", "Cinzel"];
   const NEWS = [
@@ -2738,6 +2745,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ["style.card", T_NEW3, ["react:soft", "react:off", "react:pulse", "react:glow", "react:bounce", "react:border", "react:all"]],
     ["discord", T_NEW3, ["feat:steam"]],
     ["discord", T_NEW4, ["feat:twitch"]],
+    ["account", T_NEW5, ["feat:install"]],
     ["history", T_NEW3, ["feat:history"]],
   ];
   const FOLD_ID = { "Colours": "style.colours", "Card": "style.card", "Name": "style.name", "Text font": "style.text", "Buttons": "style.buttons",
@@ -4033,6 +4041,23 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const account = [
       section("Logged in", el("p", "muted", `@${me.user}${me.admin ? " · admin" : ""}${me.user === pageName ? "" : ` · editing @${pageName}'s page`}`),
         me.admin ? el("p", "muted", "Your password is the ADMIN_PASSWORD secret on the worker. New users are made from the admin button above the gear.") : pwBtn, outBtn),
+      tagFeat(section("Install as an app", el("p", "muted", "Open this page in its own window, with its own icon, like an app on your computer or phone."), (() => {
+        const box = el("div"), btn = el("button", "btn primary", "Install"), note = el("small", "", ""); btn.type = "button";
+        const draw = () => {
+          btn.hidden = !installOffer || isInstalled();
+          note.textContent = isInstalled() ? "Already installed: you're using the app now."
+            : installOffer ? "Adds this page to your apps."
+            : "Your browser hasn't offered it yet. In Chrome or Edge, look for the install icon at the right end of the address bar (or the menu → Install). In Safari: Share → Add to Dock / Add to Home Screen.";
+        };
+        btn.addEventListener("click", async () => {
+          if (!installOffer) return;
+          installOffer.prompt();
+          try { await installOffer.userChoice; } catch {}
+          installOffer = null; draw();
+        });
+        document.addEventListener("installoffer", draw, { once: false });
+        draw(); box.append(btn, note); return box;
+      })()), "account", "feat:install"),
       tagFeat(section("Settings look", el("p", "muted", "How this settings panel looks on your device. It doesn't change your page."), (() => {
         const box = el("div", "tiles");
         [["auto", "Match my device", "linear-gradient(90deg, #0b0b0e 50%, #f4f4f7 50%)"], ["dark", "Dark", "#0b0b0e"], ["light", "Light", "#f4f4f7"]].forEach(([v, label, sw]) => {

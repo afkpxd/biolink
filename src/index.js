@@ -44,6 +44,7 @@ export default {
         return json({ error: "Something went wrong on the server." }, 500);
       }
     }
+    if (url.pathname === "/manifest.webmanifest" && env.KV) return serveManifest(env, url);
     const jm = /^\/join\/([a-f0-9]{40})\/?$/.exec(url.pathname);
     if (jm && (request.method === "GET" || request.method === "HEAD")) return serveJoin(request, env, url);
     // /<username> shows that user's page: the same page files, which then load that user's settings.
@@ -55,6 +56,25 @@ export default {
     return env.ASSETS.fetch(request);
   },
 };
+
+// The web app manifest: installing a page as an app gives that person's name and address, and the site's icon.
+async function serveManifest(env, url) {
+  const admin = adminName(env), q = (url.searchParams.get("u") || admin).toLowerCase();
+  const user = NAME.test(q) && (q === admin || (await env.KV.get(`user:${q}`))) ? q : admin;
+  const cfg = (await env.KV.get(keyFor(env, "config", user), "json")) || {};
+  const name = typeof cfg.displayName === "string" && cfg.displayName.trim() ? cfg.displayName.trim().slice(0, 40) : user;
+  const start = user === admin ? "/" : `/${user}`;
+  const manifest = {
+    id: start, name: `@${user}`, short_name: name.slice(0, 12), description: `${name}'s page on ${url.host}`,
+    start_url: start, scope: "/", display: "standalone", background_color: "#050505", theme_color: "#050505",
+    icons: [
+      { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icons/maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+    ],
+  };
+  return new Response(JSON.stringify(manifest), { headers: { "content-type": "application/manifest+json", "cache-control": "public, max-age=300" } });
+}
 
 // Sends the page with that user's own title, description and preview picture written into it.
 // Link previews (Discord, iMessage, …) read these tags without running the page's scripts.
@@ -76,6 +96,7 @@ async function servePage(request, env, url, user) {
     .on("title", { element(e) { e.setInnerContent(title); } })
     .on('meta[name="description"]', set(""))
     .on('meta[name="theme-color"]', set(accent)) // Discord colours the embed's edge with this
+    .on('link[rel="manifest"]', { element(e) { e.setAttribute("href", `/manifest.webmanifest?u=${user}`); } }) // installing this page installs this person's page
     // Link previews show only "@user on host" and the picture: no bio text.
     .on('meta[property="og:title"]', set(`@${handle} on ${url.host}`))
     .on('meta[property="og:description"]', set(""))
