@@ -2163,6 +2163,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (d && d.config && typeof d.config.uid === "string") pageUid = d.config.uid;
     if (d && d.config) { P = fromSaved(d.config); applyAll(); }
   }).catch(() => {});
+  // show the page once its saved look is applied (and the first frame drawn); never leave it hidden if the request is slow or fails
+  const unboot = () => { if (root.classList.contains("booting")) requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("booting"))); };
+  remote.then(unboot); setTimeout(unboot, 2500);
 
   (async () => {
     await Promise.race([remote, sleep(1500)]);

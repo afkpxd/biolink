@@ -20,6 +20,9 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
+/* until the page's saved look has arrived, show nothing but black, so the default look never flashes */
+html.booting { background: #050505; }
+html.booting body { opacity: 0; }
 body {
   background: var(--bg);
   color: var(--text);
