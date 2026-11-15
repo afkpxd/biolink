@@ -323,7 +323,7 @@ async function pageCard(env, origin, person, mine) {
     description: [tag ? `*${md(tag)}*` : "", bio].filter(Boolean).join("\n") || undefined,
     fields, footer: { text: `${host}${user === admin ? "" : "/" + user}` },
   };
-  if (v) embed.image = { url: `${origin}/api/preview?u=${user}&v=${v}` };
+  embed.image = { url: `${origin}/api/preview?u=${user}${v ? `&v=${v}` : ""}` }; // without a version it is still tried: Discord just leaves it out if there is no picture
   if (avatar) embed.thumbnail = { url: avatar };
   // Buttons: open the page, then up to four of their own links.
   const buttons = [{ type: 2, style: 5, label: "Open page", url: link }, ...links.slice(0, 4).map((l) => ({ type: 2, style: 5, label: l.title.slice(0, 80), url: l.url }))];
@@ -886,7 +886,9 @@ async function api(request, env, ctx, url) {
     if (read) {
       const { value, metadata } = await env.KV.getWithMetadata(`bgthumb:${page}`, "arrayBuffer");
       if (!value) return json({ error: "No background picture yet." }, 404);
-      return new Response(method === "HEAD" ? null : value, { headers: { "content-type": metadata?.type || "image/jpeg", "cache-control": "public, max-age=86400" } });
+      // The address carries a version (?v=), so a given address never changes: let everything keep it, and say how big it is (Discord's image fetcher is picky).
+      const versioned = /^[a-z0-9]{3,16}$/.test(url.searchParams.get("v") || "");
+      return new Response(method === "HEAD" ? null : value, { headers: { "content-type": metadata?.type || "image/jpeg", "content-length": String(value.byteLength), "cache-control": versioned ? "public, max-age=31536000, immutable" : "public, max-age=3600" } });
     }
     if (method === "PUT") {
       const fail = mayEdit();
