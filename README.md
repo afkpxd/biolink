@@ -78,7 +78,7 @@ To switch it on:
 
 It only answers commands. It can't read ordinary messages or react to people joining, which needs a bot that stays connected.
 
-Until the client ID and secret are set, the Discord tab says login isn't set up. Only the read-only `identify` and `connections` permissions are asked for. The login tokens are kept on the server and never sent to a browser, and the profile is refreshed from Discord at most once an hour.
+Until the client ID and secret are set, the Connections tab says login isn't set up. Only the read-only `identify` and `connections` permissions are asked for. The login tokens are kept on the server and never sent to a browser, and the profile is refreshed from Discord at most once an hour.
 
 ## SoundCloud search
 
@@ -132,6 +132,10 @@ Each person opens Settings → Connections → Last.fm, pastes their profile lin
 
 - **Embedded players:** Settings → Links → Embedded players. Up to 3 YouTube (video or playlist), Spotify, Twitch or SoundCloud links are shown as players on the card. The player's address is built from the ID in the link; nothing else can be embedded.
 - **Your own font:** Settings → Style → Name or Text font → Upload your own font (.woff2, .woff, .ttf, .otf up to 2 MB; one per page, usable as the name font and/or the text font).
-- **Your own cursor:** Settings → Style → Cursor → Your own cursor picture (shrunk to 32 px; the click point is the corner or the centre).
-- **Seasonal weather:** Settings → Background → Seasonal weather. Follows the season (snow, blossom, fireflies, falling leaves) or one of them fixed, or Off.
+- **Your own cursor:** Settings → Scene → Cursor → Your own cursor picture (shrunk to 32 px; the click point is the corner or the centre).
+- **Seasonal weather:** Settings → Scene → Overlays and weather → Seasonal weather. Follows the season (snow, blossom, fireflies, falling leaves) or one of them fixed, or Off.
 - **Phones:** swipe the card to the right to move the lyrics to the middle of the screen; swipe back (or press the round button) to return.
+
+## Settings layout
+
+Every settings tab is a short list of folds (one open at a time). **Profile** (identity, what's shown), **Links** (buttons, social icons, embeds, Discord suggestions), **Style** (the card's look: colours, card, corners, picture, name, text, buttons, activity panel), **Scene** (background, picture behind, overlays and weather, cursor, intro, entrance), **Music** (track, loudness, lyrics), **Connections** (Discord, Twitch, Steam, Last.fm), **Library** (setups, share, starter looks, history), **Account**. Style and Scene each have a search box.

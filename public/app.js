@@ -2934,14 +2934,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ["bg", T_NEW6, ["feat:season"]],
   ];
   const FOLD_ID = { "Colours": "style.colours", "Card": "style.card", "Name": "style.name", "Text font": "style.text", "Buttons": "style.buttons",
-    "Discord activity": "style.act", "Text effects": "style.texteffects", "Cursor": "style.cursor", "Intro": "style.intro", "Entrance": "style.entrance" };
+    "Discord activity": "style.act", "Text effects": "style.texteffects", "Cursor": "style.cursor", "Intro": "style.intro", "Entrance": "style.entrance", "Background": "bg" };
   const PICK_SECTION = { card: "style.card", border: "style.card", name: "style.name", links: "style.buttons", socials: "style.buttons", cursor: "style.cursor",
     enter: "style.entrance", intro: "style.intro", act: "style.act", particles: "bg", react: "style.card", nameFx: "style.name" };
   const news = { seen: {}, items: new Set(), base: {}, loaded: false, folds: {}, tabs: {}, bar: null, putTimer: 0 };
   // Where "new" starts for this person: the fixed starting point, or the last time they pressed "Clear all new".
   const newsStart = () => { const b = me.admin ? "2026-11-14T16:05:00Z" : "2026-11-14T06:00:00Z", a = news.seen.all; return a && a > b ? a : b; };
   const newsSections = [...new Set(NEWS.map((e) => e[0]))];
-  const newsTab = (sec) => (sec.startsWith("style.") ? "style" : sec);
+  // Which settings tab a "what's new" section lives in.
+  const SCENE_SECS = new Set(["bg", "style.cursor", "style.intro", "style.entrance"]), LIB_SECS = new Set(["setups", "history"]);
+  const newsTab = (sec) => (SCENE_SECS.has(sec) ? "scene" : LIB_SECS.has(sec) ? "library" : sec.startsWith("style.") ? "style" : sec);
   // An item stays marked new until the person uses it (or presses Clear all new), however many times they come back.
   const isNewItem = (sec, key) => NEWS.some(([s, t, keys]) => s === sec && t > newsStart() && keys.includes(key)) && !news.items.has(`${sec}|${key}`);
   // The "!" on a section and the dot on a tab clear as soon as the section has been opened.
@@ -3039,6 +3041,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     });
     return d;
   };
+  // A titled section as a fold: its heading becomes the fold's title (new-tags included) and the section itself is the body.
+  const foldFrom = (node, open = false) => {
+    if (!node || !node.classList || !node.classList.contains("sec")) return node;
+    const h = node.firstElementChild, d = fold(h.firstChild.textContent, open, node);
+    [...h.childNodes].slice(1).forEach((n) => d.firstChild.insertBefore(n, d.firstChild.querySelector(".fold-new")));
+    h.hidden = true;
+    return d;
+  };
+  // A list of sections as folds, the first section open (paragraphs and notices in the list stay as they are).
+  const foldAll = (list) => { let first = true; return list.map((n) => { const f = foldFrom(n, first); if (f !== n) first = false; return f; }); };
   let foldReady = false, styleSearching = false; // folds only react to being opened once the panel is built, and not while a search opens several at once
   const COMMON_ICONS = ["discord", "youtube", "twitch", "instagram", "tiktok", "x", "spotify", "soundcloud", "github", "steam", "telegram", "snapchat",
     "roblox", "kick", "paypal", "cashapp", "applemusic", "reddit"].map((n) => `simple-icons:${n}`)
@@ -3351,7 +3363,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     if (!pendingLook) return;
     const code = pendingLook; pendingLook = null;
     history.replaceState(null, "", location.pathname + location.search);
-    activeTab = "setups"; buildSettings();
+    activeTab = "library"; buildSettings();
     importLook(code, (n, err) => { if (statusEl) { statusEl.textContent = err ? err : `loaded ${n} from the shared look · Save to publish`; statusEl.className = `status-line ${err ? "bad" : "warn"}`; } });
   }
 
@@ -3635,17 +3647,18 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     });
     pane.append(
       el("p", "muted", "Each user gets a page at /username and can edit only that page. You can edit all of them."),
-      section("Invite a friend", el("p", "muted", "Make a link that lets one person create their own account."), pair(invNote, days), invMake, invMsg, invOut, invList),
+      ...[section("Invite a friend", el("p", "muted", "Make a link that lets one person create their own account."), pair(invNote, days), invMake, invMsg, invOut, invList),
       section("Create an account by hand", pair(nameIn, create), note, handout),
       section("Everyone", list),
       section("Discord bot", botBox),
       section("Users page", el("p", "muted", "The public list of everyone's pages is edited on the page itself: open it while logged in as admin and use the gear in the bottom-right corner (it appears when you move the mouse there)."),
         (() => { const a = el("a", "btn primary", "Open the users page ↗"); a.href = "/users"; return a; })()),
-      section("Backup", el("p", "muted", "A copy of everything the site stores: accounts (password hashes included), pages, setups, invites and settings. Keep the file private. The full backup also holds every uploaded song and picture, so it can be large."),
+      section("Backup and restore", el("p", "muted", "A copy of everything the site stores: accounts (password hashes included), pages, setups, invites and settings. Keep the file private. The full backup also holds every uploaded song and picture, so it can be large."),
         pair(bkLite, bkFull), restoreUp.box,
         el("p", "muted", "Small data (accounts, pages, settings, history) now lives in the D1 database. After the first deploy with D1, copy the old data over once; it is safe to run again."), migBtn, migNote,
-        el("small", "", "Restoring puts every page, account and setting in the file back, replacing what is there now; anything not in the file is left alone. Logins aren't backed up, so everyone stays logged in only if their session survives. The site's free storage allows about 1,000 writes a day, so a large restore may need a second day.")),
+        el("small", "", "Restoring puts every page, account and setting in the file back, replacing what is there now; anything not in the file is left alone. Logins aren't backed up, so everyone stays logged in only if their session survives. A very large restore can take a little while.")),
       section("Previews", el("p", "muted", "The link-preview picture (Discord and others) and the list backgrounds on /users are drawn by each owner's browser when they save. Use these to draw them here from each saved page, for anyone whose are missing or out of date. Every kind of preview the site keeps is included, now and in future."), regenAll, prevNote),
+      ].map((n, i) => foldFrom(n, i === 0)),
     );
     drawInvites();
     body.append(pane);
@@ -3653,7 +3666,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     draw();
   }
 
-  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["bg", "Background"], ["music", "Music"], ["discord", "Connections"], ["setups", "Setups"], ["history", "History"], ["account", "Account"]];
+  const TABS = [["profile", "Profile"], ["links", "Links"], ["style", "Style"], ["scene", "Scene"], ["music", "Music"], ["discord", "Connections"], ["library", "Library"], ["account", "Account"]];
   let discordNote = ""; // what happened when the visitor came back from Discord
   let activeTab = "profile";
   let setups = [], setupsLoaded = false; // fetched once per login
@@ -3723,11 +3736,11 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const nameSynced = !!(linkedD && P.sync && P.sync.username && linkedD.name), picSynced = !!(linkedD && P.sync && P.sync.pfp && linkedD.avatar);
     const nameIn = text(() => P.displayName, (v) => (P.displayName = v));
     nameIn.disabled = nameSynced;
-    const profile = [
-      row("Name", nameIn, nameSynced ? "Using your Discord username. Switch that off in the Discord tab to type your own." : `Shown big on the card. Your username @${pageName} and UID${pageUid ? ` ${pageUid}` : ""} are fixed.`),
+    const profileRows = [
+      row("Name", nameIn, nameSynced ? "Using your Discord username. Switch that off in the Connections tab to type your own." : `Shown big on the card. Your username @${pageName} and UID${pageUid ? ` ${pageUid}` : ""} are fixed.`),
       row("Tagline", text(() => P.tagline, (v) => (P.tagline = v), "shown after your @handle")),
       row("Location", text(() => P.location, (v) => (P.location = v))),
-      picSynced ? group("Picture", el("p", "muted", "Using your Discord picture. Switch that off in the Discord tab to use your own.")) : group("Picture", avatarUrl, pic),
+      picSynced ? group("Picture", el("p", "muted", "Using your Discord picture. Switch that off in the Connections tab to use your own.")) : group("Picture", avatarUrl, pic),
       row("Bio lines", area(() => (P.bio || []).join("\n"), (v) => (P.bio = lines(v)), "one line per row, typed out in turn")),
     ];
 
@@ -3737,6 +3750,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       ["player", "Music player"], ["lyrics", "Lyrics"]];
     const grid = el("div", "toggles");
     cardNames.forEach(([k, label]) => grid.append(toggle(label, () => P.show[k], (v) => (P.show[k] = v))));
+    const profile = [
+      fold("Identity", true, ...profileRows),
+      fold("What's shown", false, el("p", "muted", "Switch off anything you don't want on the page."), grid),
+    ];
 
     // theme
     const same = (c) => c.every((x, i) => x.toLowerCase() === accent[i].toLowerCase());
@@ -3800,12 +3817,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const replay = el("button", "btn", "▶ Play it again"); replay.type = "button"; replay.addEventListener("click", replayEnter);
     const playIntro = el("button", "btn", "▶ Play it"); playIntro.type = "button"; playIntro.addEventListener("click", previewIntro);
     const two = (...kids) => { const g = el("div", "toggles"); g.append(...kids); return g; };
-    const styleSearch = el("input"), styleNone = el("p", "muted", "Nothing in Style matches that.");
-    styleSearch.type = "search"; styleSearch.placeholder = "Search styles: font, neon, cursor, bubbles…"; styleSearch.setAttribute("aria-label", "Search styles"); styleSearch.autocomplete = "off";
-    styleNone.hidden = true;
-    const styleBar = el("div", "style-search"); styleBar.append(styleSearch);
+    const makeSearch = (placeholder, none) => {
+      const input = el("input"), nothing = el("p", "muted", none), bar = el("div", "style-search");
+      input.type = "search"; input.placeholder = placeholder; input.setAttribute("aria-label", placeholder); input.autocomplete = "off";
+      nothing.hidden = true; bar.append(input);
+      return { input, nothing, bar };
+    };
+    const styleS = makeSearch("Search the look: font, neon, card, colours…", "Nothing in Style matches that.");
+    const sceneS = makeSearch("Search the scene: cursor, snow, intro, particles…", "Nothing in Scene matches that.");
     const styleTab = [
-      styleBar, styleNone,
+      styleS.bar, styleS.nothing,
       fold("Colours", true, presets, group("Your own colours", pickers),
         tagFeat(group("Your colourways", ways, pair(wayName, waySave), wayNote, el("small", "", "Saves the three colours above under a name, so you can come back to them. They are kept with this page.")), "style.colours", "feat:colourways")),
       fold("Corners", false, el("p", "muted", "How round things are, whatever style you pick. 0 is sharp."), (() => {
@@ -3817,6 +3838,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       fold("Card", false, group("Card style", opt("card")),
         group("Moving border", opt("border"), el("small", "", "Shows on Glass, Solid and Soft cards.")),
         two(toggle("Corner brackets", () => sty().corners !== false, (v) => (sty().corners = v)), toggle("3D tilt", () => P.fx.tilt, (v) => (P.fx.tilt = v))),
+        group("Tilt and glow", slider("Tilt strength", () => amount("amt", "tilt", 2), (v) => ((P.amt = P.amt || {}).tilt = v), 0, 2, 0.05), slider("Card glow", () => amount("amt", "glow", 2.5), (v) => ((P.amt = P.amt || {}).glow = v), 0, 2.5, 0.05)),
         group("Reacts to the beat", opt("react"), slider("Strength", () => amount("amt", "react", 3), (v) => ((P.amt = P.amt || {}).react = v), 0, 2.5, 0.05),
           el("small", "", "Follows the music when it plays through the page (the built-in tracks and your uploads). SoundCloud can't be listened to, so it doesn't drive this."))),
       fold("Picture", false, group("Shape", opt("avatar")), group("Ring around it", opt("ring"))),
@@ -3830,7 +3852,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         group("Corners", slider("Roundness", () => radius(sty().rAct, radius(sty().rBtn, DEFAULTS.style.rBtn, 32), 32), (v) => (sty().rAct = v), 0, 32, 1, "px")),
         toggle("Accent stripe on the left", () => sty().actStripe !== false, (v) => (sty().actStripe = v)),
         group("Accent colour", actRow), actPreview,
-        el("small", "", "Only appears while you're doing something on Discord (see the Discord tab). The example is made up and lasts a few seconds.")),
+        el("small", "", "Only appears while you're doing something on Discord (see the Connections tab). The example is made up and lasts a few seconds.")),
+    ];
+    const sceneFolds = [
       fold("Cursor", false, group("Cursor style", opt("cursor")),
         two(toggle("Sparkle trail behind the cursor", () => P.fx.trail !== false, (v) => (P.fx.trail = v)),
           toggle("Sparks when you click", () => P.fx.click !== false, (v) => (P.fx.click = v))),
@@ -3842,9 +3866,10 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         group("What plays first", opt("intro", previewIntro)), playIntro,
         el("small", "", "Uses your name and accent colour. Choose None to skip it. Visitors who prefer reduced motion skip it.")),
       fold("Entrance", false, group("How the card appears after the click", opt("enter", replayEnter)), replay),
-      fold("Show or hide", false, el("p", "muted", "Switch off anything you don't want on the page."), grid),
     ];
     // Typing narrows the tab to the sections and options that mention it, opening them. Clearing puts everything back.
+    const wireSearch = (S, styleTab) => {
+    const styleSearch = S.input, styleNone = S.nothing;
     const TILE = ".ptile, .ftile, .tile, .way";
     const runStyleSearch = () => {
       const q = styleSearch.value.trim().toLowerCase();
@@ -3876,10 +3901,12 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       styleNone.hidden = !q || any;
     };
     styleSearch.addEventListener("input", () => { if (styleSearch.value.trim()) styleSearching = true; else setTimeout(() => (styleSearching = false), 150); runStyleSearch(); });
+    };
+    wireSearch(styleS, styleTab);
 
     // background
     const fxGrid = el("div", "toggles");
-    [["scan", "Scanlines"], ["grain", "Film grain"], ["embers", "Floating particles"], ["tilt", "3D card tilt"]]
+    [["scan", "Scanlines"], ["grain", "Film grain"], ["embers", "Floating particles"]]
       .forEach(([k, label]) => fxGrid.append(toggle(label, () => P.fx[k], (v) => (P.fx[k] = v))));
     const sliders = (key, defs) => {
       const box = el("div", "sliders");
@@ -3940,12 +3967,17 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     }, 60 + i * 45));
     const resetAmt = el("button", "btn", "Reset overlays"); resetAmt.type = "button";
     resetAmt.addEventListener("click", () => { P.amt = clone(DEFAULTS.amt); buildSettings(); changed(); });
+    const overlaysSec = section("Overlays and weather", fxGrid, group("Particle style", opt("particles")),
+      tagFeat(group("Seasonal weather", opt("season"), el("small", "", "Snow in winter, blossom in spring, fireflies in summer, falling leaves in autumn. Off turns it off.")), "bg", "feat:season"),
+      sliders("amt", [["scan", "Scanline strength", 0, 3], ["grain", "Grain strength", 0, 3], ["embers", "Particle amount", 0, 3], ["season", "Seasonal amount", 0, 3]]), resetAmt);
     const background = [
-      section("Effect", sceneTiles),
-      tuneBox, imgSec,
-      section("Overlays", fxGrid, group("Particle style", opt("particles")), tagFeat(group("Seasonal weather", opt("season"), el("small", "", "Snow in winter, blossom in spring, fireflies in summer, falling leaves in autumn. Off turns it off.")), "bg", "feat:season"), sliders("amt", [["scan", "Scanline strength", 0, 3], ["grain", "Grain strength", 0, 3],
-        ["embers", "Particle amount", 0, 3], ["season", "Seasonal amount", 0, 3], ["tilt", "Tilt strength", 0, 2], ["glow", "Card glow", 0, 2.5]]), resetAmt),
+      sceneS.bar, sceneS.nothing,
+      fold("Background", true, sceneTiles, tuneBox),
+      foldFrom(imgSec),
+      foldFrom(overlaysSec),
+      ...sceneFolds,
     ];
+    wireSearch(sceneS, background);
 
     // music
     const custom = el("div", "sub");
@@ -4124,9 +4156,9 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       describe();
     };
     const music = [
-      section("Track", choices([...Object.entries(TRACKS).map(([k, t]) => [k, t.title]), ["custom", "Your upload"], ["soundcloud", "SoundCloud link"], ["off", "No music"]],
-        () => P.music.track, (v) => { P.music.track = v; showCustom(); })),
-      custom, scRow, loudSec, lyricsSec,
+      fold("Track", true, choices([...Object.entries(TRACKS).map(([k, t]) => [k, t.title]), ["custom", "Your upload"], ["soundcloud", "SoundCloud link"], ["off", "No music"]],
+        () => P.music.track, (v) => { P.music.track = v; showCustom(); }), custom, scRow),
+      foldFrom(loudSec), foldFrom(lyricsSec),
     ];
     showCustom();
 
@@ -4141,17 +4173,18 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
           setTimeout(buildSettings, 0); // the link list below picks up the change
         }));
       });
-      suggest.append(tagFeat(section("Suggested from your Discord", el("p", "muted", "Your public Discord connections. Switch one on to add it as a link button, off to remove it. You can still edit or reorder them below."), box), "links", "feat:suggested"));
+      suggest.append(tagFeat(section("From your Discord", el("p", "muted", "Your public Discord connections. Switch one on to add it as a link button, off to remove it. You can still edit or reorder them below."), box), "links", "feat:suggested"));
     } else {
-      suggest.append(tagFeat(section("Suggested from your Discord", el("p", "muted", linkedD ? "Discord shows no public connections to suggest. Make some public in Discord → Settings → Connections, then press Refresh in the Discord tab." : "Link your Discord in the Discord tab to get your connections suggested here.")), "links", "feat:suggested"));
+      suggest.append(tagFeat(section("From your Discord", el("p", "muted", linkedD ? "Discord shows no public connections to suggest. Make some public in Discord → Settings → Connections, then press Refresh in the Connections tab." : "Link your Discord in the Connections tab to get your connections suggested here.")), "links", "feat:suggested"));
     }
     // links
-    const linkSec = [
+    const linkRaw = [
       suggest,
       section("Link buttons", el("p", "muted", "The big buttons on your card. Paste a link and its icon is picked for you; click the icon to change it."), listEditor("links", "link", "Add link button")),
       section("Social icons", el("p", "muted", "The small row of icons under your bio."), listEditor("socials", "social", "Add social icon")),
       tagFeat(section("Embedded players", el("p", "muted", `Show a video, playlist or song right on your card (up to 3). Paste a ${EMBED_HELP}.`), embedsEditor()), "links", "feat:embeds"),
     ];
+    const linkSec = [linkRaw[1], linkRaw[2], linkRaw[3], suggest.firstElementChild].map((n, i) => foldFrom(n, i === 0));
 
     // discord: link an account and choose what to copy from it
     const D = discordFull;
@@ -4341,8 +4374,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     });
     const setupTab = [
       el("p", "muted", "A setup remembers everything on the page: picture, name, links, colours, background and its sliders, song and lyrics. When you load one you choose which parts to take. Then press Save to put it live."),
-      section("Save", pair(setupName, addSetup), setupNote),
-      section("Your setups", setupList),
+      section("Save a setup", pair(setupName, addSetup), setupNote),
+      section("Saved setups", setupList),
       tagFeat(section("Share a look", el("p", "muted", "Turn your colours, background, card style and effects into a short code or link to send to a friend, or load one they sent you."),
         shareOut, shareIn, shareGo, shareNote), "setups", "feat:share"),
       tagFeat(section("Starter looks", el("p", "muted", "Ready-made styles to start from. Pick which parts to take, then tweak and save as your own setup."), looksList), "setups", "feat:looks"),
@@ -4353,7 +4386,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const pwBtn = el("button", "btn", "Change password"); pwBtn.type = "button"; pwBtn.addEventListener("click", () => buildNewPassword(false));
     const pageLink = el("a", "", `${location.origin}/${pageName === OWNER ? "" : pageName}`); pageLink.href = pageName === OWNER ? "/" : `/${pageName}`;
     const account = [
-      section("Logged in", el("p", "muted", `@${me.user}${me.admin ? " · admin" : ""}${me.user === pageName ? "" : ` · editing @${pageName}'s page`}`),
+      section("Account", el("p", "muted", `@${me.user}${me.admin ? " · admin" : ""}${me.user === pageName ? "" : ` · editing @${pageName}'s page`}`),
         me.admin ? el("p", "muted", "Your password is the ADMIN_PASSWORD secret on the worker. New users are made from the admin button above the gear.") : pwBtn, outBtn),
       tagFeat(section("Install as an app", el("p", "muted", "Open this page in its own window, with its own icon, like an app on your computer or phone."), (() => {
         const box = el("div"), btn = el("button", "btn primary", "Install"), note = el("small", "", ""); btn.type = "button";
@@ -4382,11 +4415,13 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         });
         return box;
       })()), "account", "feat:uimode"),
-      section("This page", pageLink),
+      section("Your page link", pageLink),
       section("Setup guide", el("p", "muted", "A short walk through name, picture, look and links."), (() => { const b = el("button", "btn", "Run the setup guide"); b.type = "button"; b.addEventListener("click", runWelcome); return b; })()),
     ];
 
+    const accountFolds = foldAll(account);
     discordTab.push(twitchSec, steamSec, lastfmSec);
+    const connections = foldAll(discordTab);
     // history: every save of this page, so any moment can be looked at or brought back
     const histList = el("div", "hist"), histNote = el("small", "", "");
     const histBanner = el("div", "hist-banner");
@@ -4445,12 +4480,12 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       } catch { histNote.className = "bad"; histNote.textContent = "Network error."; }
     }
     drawBanner();
-    const historyTab = [
-      el("p", "muted", "Every time you press Save, a copy of the page is kept here (the last 40). Preview shows one in the editor without saving it. Revert puts it live straight away, and your current page stays in the list, so you can always undo."),
-      histBanner,
-      tagFeat(section("Saved versions", histList, histNote), "history", "feat:history"),
+    const library = [
+      setupTab[0], histBanner,
+      ...foldAll(setupTab.slice(1)),
+      foldFrom(tagFeat(section("History", el("p", "muted", "Every time you press Save, a copy of the page is kept here (the last 40). Preview shows one in the editor without saving it. Revert puts it live straight away, and your current page stays in the list, so you can always undo."), histList, histNote), "history", "feat:history")),
     ];
-    const content = { profile, links: linkSec, style: styleTab, bg: background, music, discord: discordTab, setups: setupTab, history: historyTab, account };
+    const content = { profile, links: linkSec, style: styleTab, scene: background, music, discord: connections, library, account: accountFolds };
     if (!content[activeTab]) activeTab = "profile";
     const tabBar = el("div", "tabs"); tabBar.setAttribute("role", "tablist");
     const body = el("div", "panel-body");
@@ -4458,9 +4493,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const show = (id) => {
       activeTab = id;
       // visiting a tab counts as seeing what is new in it; on Style, the folds that are already open
-      newsSections.filter((sec) => sec === id).forEach(markSeen);
-      if (id === "history") histLoad();
-      if (id === "style") Object.entries(news.folds).forEach(([sec, d]) => { if (d.open) markSeen(sec); });
+      newsSections.filter((sec) => newsTab(sec) === id).forEach((sec) => { const f = news.folds[sec]; if (!f || f.open) markSeen(sec); });
+      if (id === "library") histLoad();
       [...tabBar.children].forEach((t) => t.setAttribute("aria-selected", String(t.dataset.id === id)));
       Object.entries(panes).forEach(([k, p]) => (p.hidden = k !== id));
       body.scrollTop = 0;
