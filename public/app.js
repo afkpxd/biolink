@@ -2016,6 +2016,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const ok = (c, d) => (/^#[0-9a-f]{6}$/i.test(c) ? c : d);
     accent = [0, 1, 2].map((i) => ok((P.accent || [])[i], DEFAULTS.accent[i]));
     accent.forEach((c, i) => root.style.setProperty(`--c${i + 1}`, c));
+    if (!JOIN) tintFavicon(accent[0]);
     const ck = (P.style || {}).cursor;
     const cc = (P.style || {}).customCursor;
     if (cc && /^\/api\/image\?v=[a-z0-9]+$/.test(String(cc.src)) && ck !== "none" && ck !== "system") { // the owner's own picture, kept small so every browser accepts it
@@ -2401,6 +2402,63 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     me = { user: null }; setups = []; setupsLoaded = false; news.loaded = false; news.seen = {}; news.items = new Set();
     drawMe();
     panel.hidden = true;
+  }
+
+  // ── colours from a picture: the three accent colours (main, secondary, highlight) ──
+  const hslToHex = (h, s, l) => {
+    h = ((h % 360) + 360) % 360; s = Math.min(1, Math.max(0, s)); l = Math.min(1, Math.max(0, l));
+    const k = (n) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l), f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    return "#" + [f(0), f(8), f(4)].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+  };
+  const rgbToHsl = (r, g, b) => {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+    if (!d) return [0, 0, l];
+    const s = d / (1 - Math.abs(2 * l - 1)), h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [(h * 60 + 360) % 360, s, l];
+  };
+  // Looks at the colours that make up most of the picture, weighting lively ones over greys, and picks a main colour, one that
+  // differs from it, and a light highlight. Returns three #rrggbb colours, or null for a picture with no colour to speak of.
+  function paletteFrom(img) {
+    const N = 48, c = document.createElement("canvas"); c.width = c.height = N;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(img, 0, 0, N, N);
+    const d = g.getImageData(0, 0, N, N).data, bins = new Map();
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 128) continue;
+      const [h, s, l] = rgbToHsl(d[i], d[i + 1], d[i + 2]);
+      if (l < 0.12 || l > 0.93 || s < 0.18) continue; // near black, near white or grey: not a colour to build a theme on
+      const key = Math.round(h / 20) % 18, b = bins.get(key) || { n: 0, w: 0, h: 0, hx: 0, hy: 0, s: 0, l: 0 };
+      const w = 0.25 + s; // lively colours count for more
+      b.n++; b.w += w; b.hx += Math.cos((h * Math.PI) / 180) * w; b.hy += Math.sin((h * Math.PI) / 180) * w; b.s += s * w; b.l += l * w;
+      bins.set(key, b);
+    }
+    const list = [...bins.values()].map((b) => ({ w: b.w, h: ((Math.atan2(b.hy, b.hx) * 180) / Math.PI + 360) % 360, s: b.s / b.w, l: b.l / b.w })).sort((a, b) => b.w - a.w);
+    if (!list.length) return null;
+    const main = list[0], dist = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+    const other = list.slice(1).find((x) => dist(x.h, main.h) >= 35 && x.w > main.w * 0.15);
+    const c1 = hslToHex(main.h, Math.max(0.55, Math.min(0.95, main.s)), Math.min(0.68, Math.max(0.52, main.l)));
+    const c2 = other ? hslToHex(other.h, Math.max(0.45, Math.min(0.9, other.s)), Math.min(0.6, Math.max(0.38, other.l))) : hslToHex(main.h + 40, 0.6, 0.45);
+    const c3 = hslToHex(main.h, 0.75, 0.9);
+    return [c1, c2, c3];
+  }
+  // The little "af" on the browser tab, tinted to the page's main colour: the same picture, with every visible pixel recoloured.
+  let favSrc = null, favFor = "";
+  async function tintFavicon(color) {
+    if (!/^#[0-9a-f]{6}$/i.test(color) || favFor === color) return;
+    favFor = color;
+    try {
+      favSrc = favSrc || (await loadImage("/favicon.png"));
+      if (!favSrc) return;
+      const c = document.createElement("canvas"), w = (c.width = favSrc.naturalWidth || 64), h = (c.height = favSrc.naturalHeight || 64), g = c.getContext("2d");
+      g.drawImage(favSrc, 0, 0, w, h);
+      g.globalCompositeOperation = "source-atop";
+      const grad = g.createLinearGradient(0, 0, 0, h); grad.addColorStop(0, color); grad.addColorStop(1, color);
+      g.fillStyle = grad; g.fillRect(0, 0, w, h);
+      document.querySelectorAll('link[rel="icon"]').forEach((l) => l.remove());
+      const l = document.createElement("link"); l.rel = "icon"; l.type = "image/png"; l.href = c.toDataURL("image/png");
+      document.head.append(l);
+    } catch {}
   }
 
   // ── link preview: a picture of this page for Discord and other embeds ──
@@ -3787,6 +3845,20 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       (name) => { P.accent = THEMES[name].slice(); pickerEls.forEach((p, i) => (p.value = P.accent[i])); },
       (b, v) => tagItem(b, "style.colours", `theme:${v}`),
     );
+    const fromPic = el("button", "btn", "Make colours from my picture"), fromPicNote = el("small", "", "");
+    fromPic.type = "button";
+    fromPic.addEventListener("click", async () => {
+      fromPicNote.className = ""; fromPicNote.textContent = "looking…"; fromPic.disabled = true;
+      try {
+        const img = await loadImage(P.avatar);
+        if (!img) { fromPicNote.className = "bad"; fromPicNote.textContent = P.avatar ? "That picture couldn't be read (some sites block it). Upload it instead." : "Add a picture first (Profile tab)."; return; }
+        let pal = null;
+        try { pal = paletteFrom(img); } catch { fromPicNote.className = "bad"; fromPicNote.textContent = "That picture is from a site that doesn't allow reading it. Upload it instead."; return; }
+        if (!pal) { fromPicNote.className = "bad"; fromPicNote.textContent = "That picture has no colour to pick from (it's black, white or grey)."; return; }
+        P.accent = pal; pickerEls.forEach((p, i) => (p.value = pal[i])); changed(); presets.mark();
+        fromPicNote.className = "good"; fromPicNote.textContent = "Done. Press Save to keep it, or save it as a colourway below.";
+      } finally { fromPic.disabled = false; }
+    });
     const pickers = el("div", "pickers");
     ["Main", "Secondary", "Highlight"].forEach((label, i) => {
       const c = el("input"); c.type = "color"; c.value = accent[i];
@@ -3850,7 +3922,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const sceneS = makeSearch("Search the scene: cursor, snow, intro, particles…", "Nothing in Scene matches that.");
     const styleTab = [
       styleS.bar, styleS.nothing,
-      fold("Colours", true, presets, group("Your own colours", pickers),
+      fold("Colours", true, presets, group("Your own colours", pickers), group("From your picture", fromPic, fromPicNote, el("small", "", "Picks a main colour, a second and a highlight from the colours in your profile picture.")),
         tagFeat(group("Your colourways", ways, pair(wayName, waySave), wayNote, el("small", "", "Saves the three colours above under a name, so you can come back to them. They are kept with this page.")), "style.colours", "feat:colourways")),
       fold("Corners", false, el("p", "muted", "How round things are, whatever style you pick. 0 is sharp."), (() => {
         const box = el("div", "sliders");
