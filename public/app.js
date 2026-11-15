@@ -2411,69 +2411,175 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     img.onload = () => resolve(img); img.onerror = () => resolve(null);
     img.src = src;
   });
+  // The card is drawn from the page's own choices: card style, corner roundness, picture shape and ring, name effect, fonts
+  // (including an uploaded one), button style and the first few link buttons, so the picture matches what visitors see.
   async function makePreview() {
     const W = 1200, H = 630, c = document.createElement("canvas"), x = c.getContext("2d");
     c.width = W; c.height = H;
+    const st = P.style || {}, pick = (k) => (STYLE_OPTS[k].some((o) => o[0] === st[k]) ? st[k] : DEFAULTS.style[k]);
+    const cardK = pick("card"), nameK = pick("card") === "paper" ? "plain" : pick("name"), // the paper card always uses plain text
+       linkK = pick("links"), ringK = pick("ring"), avK = pick("avatar");
     const cover = (img) => { const k = Math.max(W / img.width, H / img.height); x.drawImage(img, (W - img.width * k) / 2, (H - img.height * k) / 2, img.width * k, img.height * k); };
-    try { await Promise.all([document.fonts.load('700 76px "Space Grotesk"'), document.fonts.load('800 18px "JetBrains Mono"')]); } catch {}
+    // fonts: the chosen ones, waited for (a page being drawn for someone else may not have loaded them yet)
+    const famOf = (n, d) => (n === CUSTOM_FONT && customFontSrc(st) ? (loadCustomFont(customFontSrc(st)), "BioCustom") : useFont(n) ? n : d);
+    const nameFam = famOf(st.nameFont, "Space Grotesk"), bodyFam = famOf(st.bodyFont, "JetBrains Mono");
+    for (const [fam, w] of [[nameFam, 700], [bodyFam, 700], [bodyFam, 400]]) {
+      for (let i = 0; i < 15; i++) { let got = []; try { got = await document.fonts.load(`${w} 24px "${fam}"`); } catch {} if (got.length || FONTS[fam] === undefined && fam !== "BioCustom") break; await sleep(200); }
+    }
+    const nameFont = (px) => `700 ${px}px "${nameFam}", sans-serif`, bodyFont = (w, px) => `${w} ${px}px "${bodyFam}", monospace`;
     x.fillStyle = "#050505"; x.fillRect(0, 0, W, H);
     if (imageOn()) {
       const pic = await loadImage(imageSrc());
       if (pic) { const dim = Number(P.bgImage.dim); x.filter = `brightness(${Number.isFinite(dim) ? dim : 0.6})`; cover(pic); x.filter = "none"; }
     }
     bg.snap(x, W, H);
-    const [c1, c2, c3] = accent, sh = P.show;
-    // card
-    const cw = 560, ch = 430, cx = (W - cw) / 2, cy = (H - ch) / 2;
-    x.save(); x.shadowColor = c1; x.shadowBlur = 70; x.fillStyle = "rgba(6,6,8,.78)"; x.fillRect(cx, cy, cw, ch); x.restore();
-    const edge = x.createLinearGradient(cx, cy, cx + cw, cy + ch);
-    edge.addColorStop(0, c1); edge.addColorStop(0.5, "rgba(255,255,255,.08)"); edge.addColorStop(1, c2);
-    x.strokeStyle = edge; x.lineWidth = 2; x.strokeRect(cx, cy, cw, ch);
-    x.strokeStyle = c3; x.lineWidth = 3; // corner brackets
-    [[cx - 6, cy - 6, 1, 1], [cx + cw + 6, cy - 6, -1, 1], [cx - 6, cy + ch + 6, 1, -1], [cx + cw + 6, cy + ch + 6, -1, -1]]
-      .forEach(([px, py, dx, dy]) => { x.beginPath(); x.moveTo(px + 20 * dx, py); x.lineTo(px, py); x.lineTo(px, py + 20 * dy); x.stroke(); });
-    x.textBaseline = "middle";
-    if (sh.uid && P.uid) {
-      x.font = '800 15px "JetBrains Mono", monospace';
-      const t = `UID ${P.uid}`, tw = x.measureText(t).width + 16;
-      x.fillStyle = c1; x.fillRect(cx + 26, cy + 24, tw, 24);
-      x.fillStyle = "#000"; x.textAlign = "left"; x.fillText(t, cx + 34, cy + 37);
-    }
-    // picture
-    let top = cy + 70;
+    const [c1, c2, c3] = accent, sh = P.show, light = cardK === "paper";
+    const text = light ? "#14161a" : "#f2f2f2", dim = light ? "rgba(20,22,26,.58)" : "rgba(242,242,242,.6)", line = light ? "rgba(20,22,26,.12)" : "rgba(255,255,255,.14)";
+    const lighter = (h) => { const v = parseInt(String(h).replace("#", ""), 16) || 0, f = (s) => Math.round(((v >> s) & 255) * 0.55 + 255 * 0.45); return `rgb(${f(16)},${f(8)},${f(0)})`; };
+    const onC1 = lumHex(c1) > 0.4 ? "#000" : "#fff";
+    const rr = (px, py, w, h, r) => { x.beginPath(); x.roundRect(px, py, w, h, Math.max(0, Math.min(r, w / 2, h / 2))); };
+    const S = 1.2, rCard = radius(st.rCard, 4, 48) * S, rBtn = radius(st.rBtn, 2, 32) * S, rAv = radius(st.rAv, 50, 50);
+    // what goes on the card, so its height can follow
     const name = P.displayName || P.username || "?";
-    if (sh.avatar) {
-      const r = 76, ax = W / 2, ay = top + r;
-      x.save(); x.shadowColor = c1; x.shadowBlur = 34; x.beginPath(); x.arc(ax, ay, r + 5, 0, 7);
-      const ring = x.createLinearGradient(ax - r, ay - r, ax + r, ay + r); ring.addColorStop(0, c1); ring.addColorStop(1, c2);
-      x.fillStyle = ring; x.fill(); x.restore();
-      x.save(); x.beginPath(); x.arc(ax, ay, r, 0, 7); x.clip();
-      x.fillStyle = "#0a0a0a"; x.fillRect(ax - r, ay - r, r * 2, r * 2);
-      const av = await loadImage(P.avatar);
-      if (av) { const k = Math.max((r * 2) / av.width, (r * 2) / av.height); x.drawImage(av, ax - (av.width * k) / 2, ay - (av.height * k) / 2, av.width * k, av.height * k); }
-      else { x.fillStyle = c1; x.font = '700 70px "Space Grotesk", sans-serif'; x.textAlign = "center"; x.fillText(name[0], ax, ay + 4); }
-      x.restore();
-      if (P.decoration) { const dec = await loadImage(P.decoration); if (dec) x.drawImage(dec, ax - r * 1.2, ay - r * 1.2, r * 2.4, r * 2.4); }
-      top = ay + r + 26;
-    } else top += 40;
-    // name, shrunk to fit
-    x.textAlign = "center";
-    let size = 76;
-    do { x.font = `700 ${size}px "Space Grotesk", sans-serif`; size -= 4; } while (x.measureText(name).width > cw - 60 && size > 28);
-    x.save(); x.shadowColor = c1; x.shadowBlur = 26; x.fillStyle = "#fff"; x.fillText(name, W / 2, top + 36); x.restore();
-    top += 86;
-    if (sh.handle && P.username) {
-      x.font = '800 18px "JetBrains Mono", monospace'; x.fillStyle = "rgba(242,242,242,.6)";
-      x.fillText([`@${P.username}`, P.tagline].filter(Boolean).join("  //  ").slice(0, 44), W / 2, top);
-      top += 38;
+    const showAv = !!sh.avatar, showUid = !!(sh.uid && P.uid), showHandle = !!(sh.handle && P.username);
+    const line1 = sh.bio ? (P.bio || []).find(Boolean) : "";
+    const allLinks = sh.links ? (P.links || []).filter((l) => l && l.title) : [];
+    const R = 54, cw = 560;
+    const base = 26 + (showUid ? 14 : 0) + (showAv ? R * 2 + 32 : 40) + 76 + (showHandle ? 32 : 0) + (line1 ? 32 : 0) + 22;
+    let nLinks = Math.min(3, allLinks.length);
+    while (nLinks > 0 && base + 14 + nLinks * 58 > 584) nLinks--;
+    const ch = base + (nLinks ? 14 + nLinks * 58 : 0), cx = (W - cw) / 2, cy = Math.round((H - ch) / 2);
+    // the card itself, in its style
+    const hideCorners = ["soft", "bare", "aqua", "bubble", "paper"].includes(cardK) || st.corners === false;
+    x.save();
+    if (cardK === "bare") { /* nothing behind the content */ }
+    else if (cardK === "paper") { x.shadowColor = "rgba(15,23,42,.45)"; x.shadowBlur = 50; x.shadowOffsetY = 18; x.fillStyle = "#fff"; rr(cx, cy, cw, ch, rCard); x.fill(); x.shadowColor = "transparent"; x.strokeStyle = "rgba(0,0,0,.08)"; x.lineWidth = 1; x.stroke(); }
+    else if (cardK === "aqua") {
+      const g = x.createLinearGradient(0, cy, 0, cy + ch); g.addColorStop(0, "rgba(255,255,255,.34)"); g.addColorStop(0.46, "rgba(255,255,255,.10)"); g.addColorStop(1, hexA(c1, 0.3));
+      x.shadowColor = c1; x.shadowBlur = 60; x.fillStyle = "rgba(8,12,20,.45)"; rr(cx, cy, cw, ch, rCard); x.fill(); x.shadowColor = "transparent"; x.fillStyle = g; x.fill();
+      x.strokeStyle = "rgba(255,255,255,.65)"; x.lineWidth = 1.5; x.stroke();
+      const gl = x.createLinearGradient(0, cy, 0, cy + ch * 0.34); gl.addColorStop(0, "rgba(255,255,255,.45)"); gl.addColorStop(1, "rgba(255,255,255,0)");
+      x.fillStyle = gl; rr(cx + cw * 0.03, cy + ch * 0.015, cw * 0.94, ch * 0.34, rCard); x.fill();
+    } else if (cardK === "bubble") {
+      const g = x.createLinearGradient(cx, cy, cx + cw * 0.6, cy + ch); g.addColorStop(0, "rgba(255,255,255,.22)"); g.addColorStop(0.55, "rgba(255,255,255,.05)"); g.addColorStop(1, hexA(c2, 0.28));
+      x.shadowColor = c1; x.shadowBlur = 50; x.fillStyle = "rgba(8,10,18,.4)"; rr(cx, cy, cw, ch, rCard); x.fill(); x.shadowColor = "transparent"; x.fillStyle = g; x.fill();
+      x.strokeStyle = hexA(c1, 0.6); x.lineWidth = 4; rr(cx - 5, cy - 5, cw + 10, ch + 10, rCard + 5); x.stroke();
+      x.strokeStyle = "rgba(255,255,255,.8)"; x.lineWidth = 2.5; rr(cx, cy, cw, ch, rCard); x.stroke();
+      x.strokeStyle = hexA(c1, 0.45); x.lineWidth = 3; rr(cx + 4, cy + 4, cw - 8, ch - 8, Math.max(0, rCard - 4)); x.stroke();
+    } else if (cardK === "gothic") {
+      const g = x.createLinearGradient(0, cy, 0, cy + ch); g.addColorStop(0, "rgba(14,6,8,.94)"); g.addColorStop(1, "rgba(6,3,4,.97)");
+      x.shadowColor = c1; x.shadowBlur = 40; x.fillStyle = g; rr(cx, cy, cw, ch, rCard); x.fill(); x.shadowColor = "transparent";
+      x.strokeStyle = hexA(c1, 0.75); x.lineWidth = 1.5; x.stroke();
+      x.strokeStyle = hexA(c1, 0.55); x.lineWidth = 1; rr(cx + 6, cy + 6, cw - 12, ch - 12, Math.max(0, rCard - 4)); x.stroke();
+    } else {
+      const fill = { glass: "rgba(6,6,8,.78)", solid: "#0b0b0f", outline: "rgba(0,0,0,.28)", neon: "rgba(6,6,8,.78)", soft: "rgba(18,18,24,.64)" }[cardK] || "rgba(6,6,8,.78)";
+      if (cardK !== "outline") { x.shadowColor = c1; x.shadowBlur = cardK === "neon" ? 60 : cardK === "soft" ? 44 : 70; }
+      x.fillStyle = fill; rr(cx, cy, cw, ch, rCard); x.fill(); x.shadowColor = "transparent";
+      if (cardK === "outline" || cardK === "neon") { x.strokeStyle = c1; x.lineWidth = cardK === "neon" ? 3 : 1.5; x.stroke(); }
+      else if (cardK === "glass" || cardK === "solid") { const edge = x.createLinearGradient(cx, cy, cx + cw, cy + ch); edge.addColorStop(0, c1); edge.addColorStop(0.5, "rgba(255,255,255,.08)"); edge.addColorStop(1, c2); x.strokeStyle = edge; x.lineWidth = 2; x.stroke(); }
     }
-    const line = sh.bio ? (P.bio || []).find(Boolean) : "";
-    if (line) {
-      x.font = '400 19px "JetBrains Mono", monospace';
-      let t = line; while (x.measureText(`> ${t}`).width > cw - 60 && t.length > 4) t = `${t.slice(0, -2).trimEnd()}…`;
+    x.restore();
+    if (!hideCorners) { // corner brackets
+      x.save(); x.strokeStyle = c3; x.lineWidth = 3;
+      [[cx - 6, cy - 6, 1, 1], [cx + cw + 6, cy - 6, -1, 1], [cx - 6, cy + ch + 6, 1, -1], [cx + cw + 6, cy + ch + 6, -1, -1]]
+        .forEach(([px, py, dx, dy]) => { x.beginPath(); x.moveTo(px + 20 * dx, py); x.lineTo(px, py); x.lineTo(px, py + 20 * dy); x.stroke(); });
+      x.restore();
+    }
+    x.textBaseline = "middle";
+    if (showUid) {
+      x.font = bodyFont(800, 15);
+      const t = `UID ${P.uid}`, tw = x.measureText(t).width + 16;
+      x.fillStyle = c1; x.fillRect(cx + 26, cy + 22, tw, 24);
+      x.fillStyle = onC1; x.textAlign = "left"; x.fillText(t, cx + 34, cy + 35);
+    }
+    // picture: round, rounded or hexagon, with its ring
+    let top = cy + 26 + (showUid ? 14 : 0);
+    if (showAv) {
+      const ax = W / 2, ay = top + R;
+      const shape = (pad) => {
+        const r = R + pad;
+        if (avK === "hex") { x.beginPath(); [[0.5, 0], [0.93, 0.25], [0.93, 0.75], [0.5, 1], [0.07, 0.75], [0.07, 0.25]].forEach(([u, v], i) => (i ? x.lineTo : x.moveTo).call(x, ax - r + u * 2 * r, ay - r + v * 2 * r)); x.closePath(); }
+        else rr(ax - r, ay - r, r * 2, r * 2, r * 2 * (rAv / 100));
+      };
+      if (ringK !== "none") {
+        x.save(); x.shadowColor = c1; x.shadowBlur = 30; shape(5);
+        if (ringK === "solid") x.fillStyle = c1; else { const g = x.createLinearGradient(ax - R, ay - R, ax + R, ay + R); g.addColorStop(0, c1); g.addColorStop(1, c2); x.fillStyle = g; }
+        x.fill(); x.restore();
+      }
+      x.save(); shape(0); x.clip();
+      x.fillStyle = "#0a0a0a"; x.fillRect(ax - R, ay - R, R * 2, R * 2);
+      const av = await loadImage(P.avatar);
+      if (av) { const k = Math.max((R * 2) / av.width, (R * 2) / av.height); x.drawImage(av, ax - (av.width * k) / 2, ay - (av.height * k) / 2, av.width * k, av.height * k); }
+      else { x.fillStyle = c1; x.font = nameFont(60); x.textAlign = "center"; x.fillText(name[0], ax, ay + 3); }
+      x.restore();
+      if (P.decoration) { const dec = await loadImage(P.decoration); if (dec) x.drawImage(dec, ax - R * 1.2, ay - R * 1.2, R * 2.4, R * 2.4); }
+      top = ay + R + 22;
+    } else top += 40;
+    // name in the chosen effect, shrunk to fit
+    x.textAlign = "center";
+    let size = 64;
+    do { x.font = nameFont(size); size -= 4; } while (x.measureText(name).width > cw - 60 && size > 26);
+    const ny = top + 32, nw = x.measureText(name).width;
+    x.save();
+    if (nameK === "outline") { x.shadowColor = c1; x.shadowBlur = 22; x.strokeStyle = c3; x.lineWidth = 2; x.strokeText(name, W / 2, ny); }
+    else {
+      const grad = (stops, vertical = true) => { const g = vertical ? x.createLinearGradient(0, ny - 30, 0, ny + 30) : x.createLinearGradient(W / 2 - nw / 2, 0, W / 2 + nw / 2, 0); stops.forEach(([o, col]) => g.addColorStop(o, col)); return g; };
+      if (nameK === "gradient") { x.shadowColor = hexA(c1, 0.5); x.shadowBlur = 18; x.fillStyle = grad([[0, c1], [1, c2]], false); }
+      else if (nameK === "chrome") { x.shadowColor = "rgba(0,0,0,.6)"; x.shadowOffsetY = 2; x.fillStyle = grad([[0.18, "#fff"], [0.5, "#8a8a96"], [0.55, "#fff"], [1, "#b9b9c4"]]); }
+      else if (nameK === "gloss") { x.shadowColor = "rgba(0,50,110,.45)"; x.shadowBlur = 4; x.shadowOffsetY = 2; x.fillStyle = grad([[0, "#fff"], [0.46, "#fff"], [0.52, c1], [1, c1]]); }
+      else if (nameK === "plain") x.fillStyle = text;
+      else if (nameK === "shadow") { x.shadowColor = hexA(c1, 0.35); x.shadowBlur = 10; x.shadowOffsetY = 4; x.fillStyle = text; }
+      else { x.shadowColor = c1; x.shadowBlur = 26; x.fillStyle = light ? text : grad([[0.35, "#fff"], [1, "#b9b9c4"]]); } // glow
+      x.fillText(name, W / 2, ny);
+    }
+    x.restore();
+    top += 78;
+    if (showHandle) {
+      x.font = bodyFont(800, 18); x.fillStyle = dim; x.textAlign = "center";
+      x.fillText([`@${P.username}`, P.tagline].filter(Boolean).join("  //  ").slice(0, 44), W / 2, top);
+      top += 32;
+    }
+    if (line1) {
+      x.font = bodyFont(400, 19);
+      let t = line1; while (x.measureText(`> ${t}`).width > cw - 60 && t.length > 4) t = `${t.slice(0, -2).trimEnd()}…`;
       const tw = x.measureText(`> ${t}`).width;
       x.textAlign = "left"; x.fillStyle = c1; x.fillText(">", W / 2 - tw / 2, top);
-      x.fillStyle = "#f2f2f2"; x.fillText(` ${t}`, W / 2 - tw / 2 + x.measureText(">").width, top);
+      x.fillStyle = text; x.fillText(` ${t}`, W / 2 - tw / 2 + x.measureText(">").width, top);
+      top += 32;
+    }
+    // the first few link buttons, in the chosen button style
+    if (nLinks) {
+      top += 2;
+      const icons = await Promise.all(allLinks.slice(0, nLinks).map((l) => loadImage(l.icon ? iconUrl(l.icon) : "")));
+      for (let i = 0; i < nLinks; i++) {
+        const l = allLinks[i], bx = cx + 28, bw = cw - 56, bh = 48, by = top + i * 58;
+        const darkText = linkK === "solid" ? onC1 === "#000" : false;
+        x.save();
+        if (linkK === "outline") { x.strokeStyle = c1; x.lineWidth = 1.5; rr(bx, by, bw, bh, rBtn); x.stroke(); }
+        else if (linkK === "solid") { x.fillStyle = c1; rr(bx, by, bw, bh, rBtn); x.fill(); }
+        else if (linkK === "ghost") { x.strokeStyle = line; x.lineWidth = 1; x.beginPath(); x.moveTo(bx, by + bh); x.lineTo(bx + bw, by + bh); x.stroke(); }
+        else if (linkK === "gel") {
+          const g = x.createLinearGradient(0, by, 0, by + bh); g.addColorStop(0, lighter(c1)); g.addColorStop(0.48, c1); g.addColorStop(0.52, hexA(c1, 0.78)); g.addColorStop(1, c1);
+          x.shadowColor = c1; x.shadowBlur = 12; x.fillStyle = g; rr(bx, by, bw, bh, rBtn); x.fill(); x.shadowColor = "transparent";
+          x.strokeStyle = "rgba(0,0,0,.35)"; x.lineWidth = 1; x.stroke();
+          x.fillStyle = "rgba(255,255,255,.35)"; rr(bx + 3, by + 2, bw - 6, bh * 0.45, Math.max(0, rBtn - 2)); x.fill();
+        } else if (linkK === "bevel") {
+          x.fillStyle = "rgba(255,255,255,.14)"; rr(bx, by, bw, bh, rBtn); x.fill();
+          x.lineWidth = 2; x.strokeStyle = "rgba(0,0,0,.55)"; rr(bx, by, bw, bh, rBtn); x.stroke();
+          x.strokeStyle = "rgba(255,255,255,.7)"; x.beginPath(); x.moveTo(bx + 1, by + bh - 1); x.lineTo(bx + 1, by + 1); x.lineTo(bx + bw - 1, by + 1); x.stroke();
+        } else if (linkK === "plain") { x.fillStyle = light ? "rgba(20,22,26,.06)" : "rgba(255,255,255,.07)"; rr(bx, by, bw, bh, rBtn); x.fill(); x.strokeStyle = line; x.lineWidth = 1; x.stroke(); }
+        else { x.fillStyle = light ? "rgba(20,22,26,.04)" : "rgba(255,255,255,.04)"; rr(bx, by, bw, bh, rBtn); x.fill(); x.strokeStyle = line; x.lineWidth = 1; x.stroke(); x.fillStyle = c1; x.fillRect(bx, by + Math.min(rBtn, 8) * 0.4, 3, bh - Math.min(rBtn, 8) * 0.8); } // slide fill
+        // icon, title, arrow
+        const tcol = linkK === "solid" ? onC1 : linkK === "gel" ? "#fff" : text;
+        x.fillStyle = linkK === "solid" ? (darkText ? "rgba(0,0,0,.14)" : "rgba(255,255,255,.2)") : linkK === "gel" ? "rgba(255,255,255,.22)" : light ? "rgba(20,22,26,.05)" : "rgba(255,255,255,.07)";
+        rr(bx + 8, by + 7, 34, 34, rBtn * 0.6); x.fill();
+        if (icons[i]) { x.save(); if (light || darkText) x.filter = "invert(1)"; x.drawImage(icons[i], bx + 16, by + 15, 18, 18); x.restore(); }
+        x.font = bodyFont(700, 17); x.textAlign = "left"; x.fillStyle = tcol;
+        let tt = String(l.title); while (x.measureText(tt).width > bw - 120 && tt.length > 3) tt = `${tt.slice(0, -2).trimEnd()}…`;
+        x.fillText(tt, bx + 54, by + bh / 2 + 1);
+        x.textAlign = "right"; x.fillStyle = linkK === "solid" ? onC1 : dim; x.fillText("↗", bx + bw - 14, by + bh / 2 + 1);
+        x.restore();
+      }
     }
     return new Promise((resolve) => c.toBlob(resolve, "image/jpeg", 0.9));
   }
