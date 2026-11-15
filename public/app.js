@@ -3645,9 +3645,32 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         note.textContent = r.ok ? `Restored ${d.restored} items${d.skipped ? `, skipped ${d.skipped}` : ""}${d.bad ? `, ${d.bad} unreadable lines` : ""}. Reload the page to see them.` : (d.error || "Could not restore.") + (d.restored ? ` (${d.restored} items were restored first.)` : "");
       } catch { note.textContent = "Network error."; }
     });
+    // status: which keys are set, what is stored where
+    const statusBox = el("div", "status-box");
+    const drawStatus = async () => {
+      statusBox.replaceChildren(el("small", "", "loading…"));
+      try {
+        const r = await fetch("/api/status"), d = await r.json().catch(() => ({}));
+        if (!r.ok) { statusBox.replaceChildren(el("small", "bad", d.error || "Could not load the status.")); return; }
+        const rows = el("div", "kv-rows"), kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+        d.secrets.forEach((x) => { const row = el("div", `kv-row ${x.set ? "ok" : "no"}`); row.append(el("b", "", x.set ? "✓" : "✗"), el("span", "", x.name), el("small", "", x.set ? `on: ${x.for}` : `off: run  npx wrangler secret put ${x.needs.split(" and ")[0]}  to enable ${x.for}`)); rows.append(row); });
+        const store = el("div", "kv-rows");
+        const line = (a, b) => { const row = el("div", "kv-row"); row.append(el("b", "", ""), el("span", "", a), el("small", "", b)); store.append(row); };
+        line("Accounts", `${d.users} (the admin and ${d.users - 1} more)`);
+        if (d.db) {
+          line("Database (D1)", `${d.db.rows.toLocaleString()} rows, about ${kb(d.db.bytes)} (the free limit is 5 GB)`);
+          d.db.kinds.slice(0, 5).forEach((k) => line(`  ${k.kind}`, `${k.rows.toLocaleString()} rows, ${kb(k.bytes)}`));
+          line("Old data copy", d.db.migrated ? "done: everything small lives in D1" : "NOT done yet: press “Copy old data into D1” under Backup and restore");
+        } else line("Database (D1)", "not connected: everything is in KV");
+        line("Uploads (KV)", `${d.uploads.tracks} songs, ${d.uploads.images} pictures, ${d.uploads.fonts} fonts`);
+        const refresh = el("button", "btn", "Refresh"); refresh.type = "button"; refresh.addEventListener("click", drawStatus);
+        statusBox.replaceChildren(group("Keys and secrets", rows), group("Storage", store), refresh);
+      } catch { statusBox.replaceChildren(el("small", "bad", "Network error.")); }
+    };
+    drawStatus();
     pane.append(
       el("p", "muted", "Each user gets a page at /username and can edit only that page. You can edit all of them."),
-      ...[section("Invite a friend", el("p", "muted", "Make a link that lets one person create their own account."), pair(invNote, days), invMake, invMsg, invOut, invList),
+      ...[section("Site status", statusBox), section("Invite a friend", el("p", "muted", "Make a link that lets one person create their own account."), pair(invNote, days), invMake, invMsg, invOut, invList),
       section("Create an account by hand", pair(nameIn, create), note, handout),
       section("Everyone", list),
       section("Discord bot", botBox),
@@ -4525,6 +4548,30 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       body.append(pane);
     });
     show(activeTab);
+    // search across every tab: matches section titles and anything written inside them (option names, hints); a result opens that section
+    const gIn = el("input"), gRes = el("div", "panel-body gresults");
+    gIn.type = "search"; gIn.placeholder = "Search all settings…"; gIn.setAttribute("aria-label", "Search all settings"); gIn.autocomplete = "off"; gIn.className = "gsearch-in"; gRes.hidden = true; headRow.insertBefore(gIn, headRow.lastChild); // between the title and the close button
+    const textOf = (n) => { const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT), parts = []; while (w.nextNode()) parts.push(w.currentNode.nodeValue); return parts.join(" "); }; // words from neighbouring tiles stay apart
+    gIn.addEventListener("input", () => {
+      const q = gIn.value.trim().toLowerCase();
+      gRes.hidden = !q; body.hidden = !!q;
+      gRes.replaceChildren();
+      if (!q) return;
+      const hits = [];
+      TABS.forEach(([id, label]) => panes[id].querySelectorAll(":scope > details.fold").forEach((f) => {
+        const title = f.querySelector("summary").textContent.replace(/\s*(NEW|!)\s*/g, " ").trim(), all = textOf(f), at = all.toLowerCase().indexOf(q), inTitle = title.toLowerCase().includes(q);
+        if (inTitle || at >= 0) hits.push({ id, label, f, title, inTitle, snippet: at >= 0 && !inTitle ? "…" + all.slice(Math.max(0, at - 22), at + 56).replace(/\s+/g, " ").trim() + "…" : "" });
+      }));
+      hits.sort((a, b) => Number(b.inTitle) - Number(a.inTitle));
+      if (!hits.length) { gRes.append(el("p", "muted", "Nothing in the settings matches that.")); return; }
+      hits.slice(0, 30).forEach((h) => {
+        const b = el("button", "gres"); b.type = "button";
+        b.append(el("b", "", h.title), el("small", "", h.label), ...(h.snippet ? [el("span", "", h.snippet)] : []));
+        b.addEventListener("click", () => { gIn.value = ""; gRes.hidden = true; body.hidden = false; gRes.replaceChildren(); show(h.id); h.f.open = true; });
+        gRes.append(b);
+      });
+    });
+    gIn.addEventListener("keydown", (e) => { if (e.key === "Escape" && gIn.value) { e.stopPropagation(); gIn.value = ""; gIn.dispatchEvent(new Event("input")); } });
     // a strip under the tabs while there is anything marked new
     const bar = el("div", "news-bar"), clear = el("button", "btn", "Clear all new");
     clear.type = "button";
@@ -4553,7 +4600,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     reset.addEventListener("click", () => { P = clone(BASE); buildSettings(); changed(); });
     foot.append(save, reset, statusEl);
 
-    panel.append(headRow, tabBar, bar, body, foot);
+    panel.append(headRow, tabBar, bar, body, gRes, foot);
   }
 
   const dock = $("dock");

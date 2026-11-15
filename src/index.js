@@ -949,6 +949,25 @@ async function api(request, env, ctx, url) {
     return json({ error: "Method not allowed." }, 405);
   }
 
+  // A look at the site for the admin: which keys are set, what is stored where.
+  if (path === "status" && read) {
+    if (!me || !me.admin) return json({ error: "Only the admin can see this." }, 403);
+    const has = (...names) => names.every((n) => !!env[n]);
+    const secrets = [
+      { name: "Admin password", set: has("ADMIN_PASSWORD"), needs: "ADMIN_PASSWORD", for: "logging in as admin" },
+      { name: "Discord login and bot", set: has("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET"), needs: "DISCORD_CLIENT_SECRET", for: "linking Discord, /me and /page" },
+      { name: "SoundCloud search", set: has("SOUNDCLOUD_CLIENT_ID", "SOUNDCLOUD_CLIENT_SECRET"), needs: "SOUNDCLOUD_CLIENT_ID and SOUNDCLOUD_CLIENT_SECRET", for: "searching songs in the editor" },
+      { name: "Steam", set: has("STEAM_API_KEY"), needs: "STEAM_API_KEY", for: "the \"playing now\" card" },
+      { name: "Twitch", set: has("TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET"), needs: "TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET", for: "the \"live now\" card" },
+      { name: "Last.fm", set: has("LASTFM_API_KEY"), needs: "LASTFM_API_KEY", for: "the \"listening now\" card" },
+    ];
+    const count = async (prefix) => { const l = await (env.RAW_KV || env.KV).list({ prefix, limit: 1000 }); return l.keys.length + (l.list_complete ? "" : "+"); };
+    const [tracks, images, fonts, users] = await Promise.all([count("track:"), count("image:"), count("font:"), env.KV.list({ prefix: "user:", limit: 1000 }).then((l) => l.keys.length + 1)]); // +1: the admin has no user: record
+    let db = null;
+    try { if (typeof env.KV.stats === "function") db = await env.KV.stats(); } catch (e) { console.error(e); }
+    return json({ secrets, db, uploads: { tracks, images, fonts }, users, host: url.host });
+  }
+
   // One-time copy of everything small from the old KV storage into D1 (admin only). Safe to run again.
   if (path === "migrate" && method === "POST") {
     if (!me || !me.admin) return json({ error: "Only the admin can run the migration." }, 403);

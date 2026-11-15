@@ -1271,6 +1271,24 @@ body.lyric-focus #card-back { opacity: 1; pointer-events: auto; translate: 0 -50
   #mini { top: 8px; left: 8px; }
 }
 
+/* search across every tab */
+.gsearch-in { flex: 1; min-width: 0; margin: 0 12px; padding: 9px 12px; font: inherit; font-size: 12px; color: var(--text); background: var(--w05); border: 1px solid var(--line); border-radius: 0; }
+.gsearch-in:focus { outline: 0; border-color: var(--c1); box-shadow: 0 0 16px -8px var(--c1); }
+.gsearch-in::-webkit-search-cancel-button { filter: invert(1); cursor: var(--cursor); }
+.gresults { display: grid; align-content: start; gap: 6px; }
+.gres { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; text-align: left; padding: 10px 12px; background: var(--w03); border: 1px solid var(--line); border-left: 3px solid var(--c1); color: inherit; font: inherit; cursor: pointer; }
+.gres:hover, .gres:focus-visible { background: var(--w06); outline: 0; }
+.gres b { font-size: 12px; }
+.gres small { color: var(--c1t, var(--c1)); align-self: center; }
+.gres span { grid-column: 1 / -1; color: var(--wdim, var(--dim)); font-size: 11px; overflow-wrap: anywhere; }
+
+/* admin: site status */
+.kv-rows { display: grid; gap: 4px; }
+.kv-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 8px; align-items: baseline; padding: 6px 8px; background: var(--w03); border-left: 2px solid var(--line); font-size: 12px; white-space: pre-wrap; }
+.kv-row small { grid-column: 2; color: var(--wdim, var(--dim)); overflow-wrap: anywhere; }
+.kv-row.ok { border-left-color: #4ade80; } .kv-row.ok b { color: #4ade80; }
+.kv-row.no { border-left-color: #ffb454; } .kv-row.no b { color: #ffb454; }
+
 /* embedded players under the links */
 .embeds { display: grid; gap: 10px; margin-top: 14px; width: 100%; }
 .embeds iframe { display: block; width: 100%; border: 0; border-radius: var(--r-btn, 10px); background: rgba(0, 0, 0, .35); color-scheme: dark; }

@@ -162,6 +162,15 @@ test("Last.fm says it is not configured when there is no key", async () => {
   assert.equal((await admin.call("/api/lastfm/resolve?q=someone")).data.configured, false);
 });
 
+test("the admin's status shows which keys are set and what is stored; others are refused", async () => {
+  const st = await admin.call("/api/status");
+  assert.equal(st.status, 200);
+  assert.ok(st.data.secrets.some((x) => x.name === "Admin password" && x.set === true));
+  assert.ok(st.data.db && st.data.db.rows > 0);
+  assert.ok(st.data.users >= 1);
+  assert.equal((await new Client().call("/api/status")).status, 403);
+});
+
 test("view counts go up", async () => {
   const c = new Client();
   const a = (await c.call("/api/views")).data.views;

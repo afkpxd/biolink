@@ -106,6 +106,14 @@ export class Store {
     return { keys: out, list_complete: complete, cursor: next };
   }
 
+  // How much is in the database, for the admin's status panel.
+  async stats() {
+    await this.init();
+    const t = await this.db.prepare("SELECT count(*) AS n, coalesce(sum(length(k) + length(v)), 0) AS bytes FROM kv").first();
+    const by = ((await this.db.prepare("SELECT substr(k, 1, instr(k || ':', ':') - 1) AS kind, count(*) AS n, coalesce(sum(length(v)), 0) AS bytes FROM kv GROUP BY kind ORDER BY bytes DESC LIMIT 8").all()).results || []);
+    return { rows: t.n, bytes: t.bytes, kinds: by.map((r) => ({ kind: r.kind, rows: r.n, bytes: r.bytes })), migrated: !!this.migrated };
+  }
+
   // Copies what is still in KV (everything but the uploads) into D1, then marks the copy as done.
   async migrate() {
     await this.init();
