@@ -1230,6 +1230,24 @@ body.lyric-focus #card-back { opacity: 1; pointer-events: auto; translate: 0 -50
 .embed #card-back, .joining #card-back { display: none !important; }
 @media (max-width: 1040px) { #card-back { display: none !important; } }
 
+/* phones: the card slides off to the right and the lyrics move to the middle of the screen and grow (same --lyric-p) */
+#lyric-close { display: none; }
+@media (max-width: 1040px) {
+  body.entered .card-wrap { translate: calc(100vw * var(--lyric-p)) 0; }
+  #lyrics { translate: 0 calc(var(--ly-dy, 0px) * var(--lyric-p)); width: calc(min(460px, 100vw - 32px) + (100vw - 44px - min(460px, 100vw - 32px)) * var(--lyric-p)); }
+  .ly-line { max-width: calc(12em + 6em * var(--lyric-p)); font-size: calc(26px + 14px * var(--lyric-p)); }
+  body.lyric-focus { overflow: hidden; touch-action: pan-y; }
+  #lyric-close {
+    display: grid; place-items: center; position: fixed; left: 14px; top: calc(64px + env(safe-area-inset-top, 0px)); z-index: 6; width: 46px; height: 46px; padding: 0;
+    border-radius: 50%; color: var(--c1t, var(--c1)); background: color-mix(in srgb, var(--c1) 12%, rgba(8, 8, 10, .6));
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid color-mix(in srgb, var(--c1) 55%, transparent);
+    box-shadow: 0 8px 24px -8px #000, 0 0 18px -6px var(--c1); opacity: 0; pointer-events: none; transition: opacity .35s ease .2s;
+  }
+  body.lyric-focus #lyric-close { opacity: 1; pointer-events: auto; }
+  #lyric-close:active { scale: .93; }
+}
+.embed #lyric-close, .joining #lyric-close { display: none !important; }
+
 /* ── touch screens: bigger things to press ── */
 @media (pointer: coarse) {
   #panel .btn, .pop .btn { min-height: 40px; }
@@ -1252,3 +1270,21 @@ body.lyric-focus #card-back { opacity: 1; pointer-events: auto; translate: 0 -50
   .join-card .btn { width: 100%; }
   #mini { top: 8px; left: 8px; }
 }
+
+/* embedded players under the links */
+.embeds { display: grid; gap: 10px; margin-top: 14px; width: 100%; }
+.embeds iframe { display: block; width: 100%; border: 0; border-radius: var(--r-btn, 10px); background: rgba(0, 0, 0, .35); color-scheme: dark; }
+.embeds iframe[data-kind="video"] { aspect-ratio: 16 / 9; }
+.embeds iframe[data-kind="spotify-s"] { height: 152px; }
+.embeds iframe[data-kind="spotify-l"] { height: 352px; }
+.embeds iframe[data-kind="soundcloud"] { height: 166px; }
+.embed-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; margin-bottom: 8px; }
+.embed-row input { width: 100%; min-width: 0; }
+.embed-row small { grid-column: 1 / -1; }
+.embed-row small.bad { color: #ff7a7a; }
+
+/* uploading your own font or cursor picture */
+.custom-font { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.custom-font small { flex: 1 1 100%; color: var(--wdim, var(--dim)); }
+.custom-font .cc-prev { width: 32px; height: 32px; object-fit: contain; border: 1px solid var(--wline, #ffffff22); border-radius: 6px; padding: 3px; background: #0006; }
+.custom-font select { max-width: 100%; }

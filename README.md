@@ -23,7 +23,15 @@ npx wrangler secret put ADMIN_PASSWORD
 npm run deploy
 ```
 
-The KV namespace that stores everything is created automatically on first deploy.
+The KV namespace (songs and pictures) is created automatically on first deploy. Everything small (accounts, pages, settings, history, limits) lives in a D1 database, `biolink`, bound as `DB` in `wrangler.jsonc` (create one with `npx wrangler d1 create biolink` and put its id there). The first time you deploy with D1 on a site that already has data, log in as admin and press **Admin panel → Backup → Copy old data into D1** (or `POST /api/migrate`): it copies the old KV data across. It is safe to press again, and until it has run, reads fall back to the old KV data, so nothing disappears in between.
+
+## Tests
+
+```bash
+npm test
+```
+
+Unit tests for the colour and loudness maths, plus integration tests that start the worker locally (`wrangler dev`, with a throw-away database) and use it over HTTP: login and rate limits, saving and history, invites, permissions, the users page, backup and restore, uploads, the manifest and the D1 copy.
 
 ## Users
 
@@ -109,3 +117,21 @@ npx wrangler secret put TWITCH_CLIENT_SECRET
 ```
 
 Each person opens Settings → Connections → Twitch, pastes their channel link or name, and turns the switch on. Without the secrets the Twitch section says it isn't switched on.
+
+## Last.fm "listening now"
+
+The activity panel can show the song someone is scrobbling to Last.fm right now (any player that scrobbles). It needs a free API key from https://www.last.fm/api/account/create:
+
+```bash
+npx wrangler secret put LASTFM_API_KEY
+```
+
+Each person opens Settings → Connections → Last.fm, pastes their profile link or username and turns the switch on. Their Last.fm privacy setting "Hide recent listening information" must be off. Without the key the section says it isn't switched on.
+
+## Embeds, your own font and cursor, seasonal weather
+
+- **Embedded players:** Settings → Links → Embedded players. Up to 3 YouTube (video or playlist), Spotify, Twitch or SoundCloud links are shown as players on the card. The player's address is built from the ID in the link; nothing else can be embedded.
+- **Your own font:** Settings → Style → Name or Text font → Upload your own font (.woff2, .woff, .ttf, .otf up to 2 MB; one per page, usable as the name font and/or the text font).
+- **Your own cursor:** Settings → Style → Cursor → Your own cursor picture (shrunk to 32 px; the click point is the corner or the centre).
+- **Seasonal weather:** Settings → Background → Seasonal weather. Follows the season (snow, blossom, fireflies, falling leaves) or one of them fixed, or Off.
+- **Phones:** swipe the card to the right to move the lyrics to the middle of the screen; swipe back (or press the round button) to return.

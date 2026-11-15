@@ -18,6 +18,8 @@
 const MAX_CONFIG_BYTES = 400_000;
 const MAX_SETUPS_BYTES = 4_000_000;
 const SESSION_SECONDS = 30 * 24 * 3600;
+import { withStore } from "./store.js";
+
 const NAME = /^[a-z0-9_]{2,20}$/;
 const RESERVED = new Set(["api", "admin", "login", "logout", "settings", "index", "app", "style", "config", "avatar",
   "assets", "static", "public", "favicon", "robots", "user", "users", "null", "undefined", "join", "invite", "invites"]);
@@ -26,6 +28,8 @@ const INVITE = /^[a-f0-9]{40}$/;
 const BLOBS = {
   track: { type: "audio/", max: 20 * 1024 * 1024, wrong: "That is not an audio file.", big: "Song is too large (limit 20 MB)." },
   image: { type: "image/", max: 8 * 1024 * 1024, wrong: "That is not an image.", big: "Image is too large (limit 8 MB)." },
+  font: { type: "font/", also: ["application/font-woff", "application/font-woff2", "application/x-font-ttf", "application/x-font-otf", "application/x-font-woff", "application/vnd.ms-opentype", "application/octet-stream"],
+    max: 2 * 1024 * 1024, wrong: "That is not a font file (use .woff2, .woff, .ttf or .otf).", big: "Font is too large (limit 2 MB)." },
 };
 
 const viewPending = new Map(), viewFlushed = new Map(); // views counted since the last write, per page
@@ -34,7 +38,8 @@ const adminName = (env) => String(env.ADMIN_USER || "afkp").toLowerCase();
 const keyFor = (env, kind, user) => (user === adminName(env) ? kind : `${kind}:${user}`);
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, rawEnv, ctx) {
+    const env = withStore(rawEnv); // small data lives in D1, uploads in KV (see store.js)
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       try { return await api(request, env, ctx, url); }
@@ -788,6 +793,32 @@ async function api(request, env, ctx, url) {
     ctx.waitUntil(caches.default.put(ck, res.clone()));
     return res;
   }
+  // What this page's owner is listening to on Last.fm right now (public, cached for a short while).
+  if (path === "lastfm" && read) {
+    if (!env.LASTFM_API_KEY) return json({ configured: false });
+    if (!(await exists(page))) return json({ error: "No such page." }, 404);
+    const cfg = (await env.KV.get(keyFor(env, "config", page), "json")) || {};
+    const who = cfg.lastfm && LF_USER.test(String(cfg.lastfm.user || "")) && cfg.lastfm.on ? String(cfg.lastfm.user) : "";
+    if (!who) return json({ configured: true, on: false });
+    const ck = new Request(`https://lastfm.cache/${who.toLowerCase()}`), hit = await caches.default.match(ck);
+    if (hit) return hit;
+    let out;
+    try { out = { configured: true, on: true, track: await lfNowPlaying(env, who) }; } catch (e) { console.error(e); return json({ configured: true, on: true, error: true }); }
+    const res = json(out); res.headers.set("cache-control", "public, max-age=25");
+    ctx.waitUntil(caches.default.put(ck, res.clone()));
+    return res;
+  }
+  if (path === "lastfm/resolve") {
+    const fail = signedIn();
+    if (fail) return fail;
+    if (!env.LASTFM_API_KEY) return json({ configured: false });
+    { const w = memLimit("lfr", me.user, 20, 600); if (w) return tooMany(w); }
+    try {
+      const q = String(url.searchParams.get("q") || "").trim(), m = /last\.fm\/(?:[a-z]{2}\/)?user\/([^/?#\s]+)/i.exec(q), name = m ? decodeURIComponent(m[1]) : q.replace(/^@/, "");
+      const info = LF_USER.test(name) ? await lfUser(env, name) : null;
+      return info ? json({ configured: true, ...info }) : json({ configured: true, error: "Couldn't find that Last.fm user. Paste your profile link or username." }, 404);
+    } catch (e) { console.error(e); return json({ configured: true, error: "Last.fm didn't answer. Try again in a moment." }, 502); }
+  }
   if (path === "steam/resolve") {
     const fail = signedIn();
     if (fail) return fail;
@@ -903,7 +934,7 @@ async function api(request, env, ctx, url) {
       { const w = memLimit("upload", me.user, 40, 3600); if (w) return tooMany(w); }
       const type = (request.headers.get("content-type") || "").split(";")[0].trim();
       // No SVG: it can carry scripts, and these files are served from the site's own address.
-      if (!type.startsWith(rule.type) || type.includes("svg")) return json({ error: rule.wrong }, 415);
+      if (!(type.startsWith(rule.type) || (rule.also || []).includes(type)) || type.includes("svg")) return json({ error: rule.wrong }, 415);
       const bytes = await request.arrayBuffer();
       if (bytes.byteLength === 0) return json({ error: "The file is empty." }, 400);
       if (bytes.byteLength > rule.max) return json({ error: rule.big }, 413);
@@ -914,6 +945,14 @@ async function api(request, env, ctx, url) {
       return json({ ok: true, src: `/api/${path}?v=${v}`, size: bytes.byteLength });
     }
     return json({ error: "Method not allowed." }, 405);
+  }
+
+  // One-time copy of everything small from the old KV storage into D1 (admin only). Safe to run again.
+  if (path === "migrate" && method === "POST") {
+    if (!me || !me.admin) return json({ error: "Only the admin can run the migration." }, 403);
+    if (!env.RAW_KV || typeof env.KV.migrate !== "function") return json({ error: "No D1 database is bound, so there is nothing to migrate to." }, 400);
+    try { return json({ ok: true, ...(await env.KV.migrate()) }); }
+    catch (e) { console.error(e); return json({ error: "The copy stopped part-way: " + (e && e.message ? e.message : e) }, 500); }
   }
 
   // Backups of the whole database, admin only. One JSON object per line: the key, its kind, its value (text, or base64 for
@@ -1068,10 +1107,10 @@ function whatChanged(a, b) {
   const sty = (label, keys) => { if (keys.some((k) => diff((a.style || {})[k], (b.style || {})[k]))) out.push(label); };
   top("picture", ["avatar"]); top("name", ["displayName"]); top("tagline and bio", ["tagline", "bio", "location", "timezone"]);
   top("links", ["links", "socials"]); top("colours", ["accent", "colorways"]); top("background", ["background", "bgs", "tune", "bgImage"]);
-  top("effects", ["fx", "amt"]); top("song and lyrics", ["music"]); top("what's shown", ["show"]); top("Discord", ["sync", "discordId", "decoration"]); top("Steam", ["steam"]); top("Twitch", ["twitch"]);
+  top("effects", ["fx", "amt"]); top("song and lyrics", ["music"]); top("what's shown", ["show"]); top("Discord", ["sync", "discordId", "decoration"]); top("Steam", ["steam"]); top("Last.fm", ["lastfm"]); top("Twitch", ["twitch"]);
   sty("card style", ["card", "corners", "border", "rCard", "rBtn", "rAv", "avatar", "ring", "react"]);
-  sty("text style", ["name", "nameFont", "bodyFont", "nameFx", "taglineFx", "bioFx"]);
-  sty("buttons", ["links", "socials"]); sty("cursor and particles", ["cursor", "particles"]);
+  sty("text style", ["name", "nameFont", "bodyFont", "nameFx", "taglineFx", "bioFx", "customFont"]);
+  sty("buttons", ["links", "socials"]); sty("cursor and particles", ["cursor", "particles", "customCursor", "season"]); top("embeds", ["embeds"]);
   sty("intro and entrance", ["intro", "enter"]); sty("activity panel", ["act", "rAct", "actStripe", "actColor"]);
   return out.length ? out : ["small changes"];
 }
@@ -1079,7 +1118,7 @@ async function recordHistory(env, page, by, prev, next) {
   if (stable(prev || {}) === stable(next)) return; // nothing changed
   const t = new Date().toISOString(), id = Date.now().toString(36);
   const text = JSON.stringify(next);
-  const files = [...new Set([...text.matchAll(/\/api\/(image|track)\?v=([a-z0-9]+)/g)].map((m) => m[0]))];
+  const files = [...new Set([...text.matchAll(/\/api\/(image|track|font)\?v=([a-z0-9]+)/g)].map((m) => m[0]))];
   await env.KV.put(`hist:${page}:${id}`, await gzipB64(text));
   const idx = (await env.KV.get(`histidx:${page}`, "json")) || [];
   idx.unshift({ id, t, by, what: prev && Object.keys(prev).length ? whatChanged(prev, next) : ["first save"], files });
@@ -1102,6 +1141,30 @@ function cleanUsersPage(v) {
     ownColours: bool(v.ownColours, D.ownColours), showCount: bool(v.showCount, D.showCount), pinned: names(v.pinned), hidden: names(v.hidden),
     accent: Array.isArray(v.accent) && v.accent.length >= 3 && v.accent.slice(0, 3).every(hexOk) ? v.accent.slice(0, 3) : null,
   };
+}
+
+// ── Last.fm: the track someone is playing right now (their scrobbles). The public API, with a key set on the worker ──
+const lfApi = (env) => String(env.LASTFM_API || "https://ws.audioscrobbler.com/2.0").replace(/\/$/, "");
+const LF_USER = /^[A-Za-z][A-Za-z0-9_-]{1,14}$/;
+async function lfCall(env, params) {
+  const r = await fetch(`${lfApi(env)}/?${new URLSearchParams({ ...params, api_key: env.LASTFM_API_KEY, format: "json" })}`, { headers: { accept: "application/json" } });
+  const d = await r.json().catch(() => null);
+  if (!r.ok && !(d && d.error)) throw new Error(`Last.fm answered ${r.status}`);
+  return d || {};
+}
+async function lfUser(env, name) {
+  const d = await lfCall(env, { method: "user.getinfo", user: name });
+  return d.user && d.user.name ? { user: String(d.user.name).slice(0, 15), playcount: Number(d.user.playcount) || 0 } : null;
+}
+// The track playing right now, or null (nothing playing, or a private/unknown profile).
+async function lfNowPlaying(env, name) {
+  const d = await lfCall(env, { method: "user.getrecenttracks", user: name, limit: "1" });
+  let t = d.recenttracks && d.recenttracks.track; t = Array.isArray(t) ? t[0] : t;
+  if (!t || !(t["@attr"] && String(t["@attr"].nowplaying) === "true")) return null;
+  const imgs = Array.isArray(t.image) ? t.image : [], pick = imgs.slice().reverse().map((i) => String(i["#text"] || "")).find((u) => /^https:\/\//.test(u) && !u.includes("2a96cbd8b46e442fc41c2b86b821562f")) || ""; // the grey star is Last.fm's "no picture"
+  const text = (v, n) => String(v && typeof v === "object" ? v["#text"] || v.name || "" : v || "").slice(0, n);
+  const url = String(t.url || "");
+  return { title: text(t.name, 120), artist: text(t.artist, 120), album: text(t.album, 120), art: pick, url: /^https:\/\/www\.last\.fm\//.test(url) ? url : "" };
 }
 
 // ── Steam: what someone is playing right now. The official Web API, with a key set on the worker ──
@@ -1155,7 +1218,7 @@ const TW_LOGIN = /^[a-z0-9_]{3,25}$/;
 // ── backups ──
 // Left out of a backup: logins, sign-in state, tokens and caches. Uploads (songs and pictures) are only included on request.
 const BACKUP_SKIP = [/^session:/, /^dstate:/, /^sctoken$/, /^scq:/, /^lyr:/];
-const BACKUP_BINARY = /^(track|image|preview|bgthumb):/;
+const BACKUP_BINARY = /^(track|image|font|preview|bgthumb):/;
 function bytesToB64(buf) {
   const u = new Uint8Array(buf); let s = "";
   for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));

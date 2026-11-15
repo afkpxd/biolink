@@ -95,6 +95,7 @@
 
       <nav class="socials" id="socials" aria-label="Socials"></nav>
       <div class="links" id="links"></div>
+      <div class="embeds" id="embeds" hidden></div>
 
       <section class="player" id="player" aria-label="Music">
         <button id="play" type="button" aria-label="Play or pause">
@@ -109,6 +110,7 @@
     </article>
   </div>
   <aside id="lyrics" aria-label="Lyrics" aria-live="off" hidden></aside>
+  <button id="lyric-close" type="button" aria-label="Back to the card" title="Back to the card"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
   <aside id="activity" aria-label="Discord activity" hidden></aside>
 </main>
 
@@ -135,6 +137,7 @@
 <aside id="panel" aria-label="Settings" hidden></aside>
 
 <script src="/config.js"></script>
+<script src="/lib.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

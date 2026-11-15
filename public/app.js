@@ -15,15 +15,15 @@
     tune: {}, // older saves kept one tuning for every background; still honoured as a fallback
     bgs: {}, // each background's own slider values, e.g. { veins: { speed: 1.4, thick: 2 } }
     bgImage: { on: false, src: "", dim: 0.6, blur: 0, cover: 2 },
-    amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1, react: 1 },
-    show: { uid: true, clock: true, avatar: true, handle: true, bio: true, socials: true, links: true, player: true, enter: true, views: true, presence: true, boot: true, lyrics: true },
+    amt: { scan: 1, grain: 1, embers: 1, tilt: 1, glow: 1, react: 1, season: 1 },
+    show: { embeds: true, uid: true, clock: true, avatar: true, handle: true, bio: true, socials: true, links: true, player: true, enter: true, views: true, presence: true, boot: true, lyrics: true },
     socials: [], links: [], discordId: "",
     decoration: "", // a Discord avatar decoration (only ever set by the sync switch)
     steam: { id: "", name: "", on: false }, // show what is being played on Steam
     twitch: { login: "", name: "", on: false }, // show when the channel is live on Twitch
     sync: { pfp: false, username: false, presence: false, decoration: false }, // what to copy from a linked Discord account; all off by default
     style: { card: "glass", corners: true, avatar: "circle", ring: "spin", name: "glow", links: "slide", socials: "square",
-      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", intro: "terminal", particles: "embers", act: "same", nameFx: "glitch", taglineFx: "plain", bioFx: "typed", react: "soft", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
+      nameFont: "Space Grotesk", bodyFont: "JetBrains Mono", enter: "blur", intro: "terminal", particles: "embers", act: "same", nameFx: "glitch", taglineFx: "plain", bioFx: "typed", react: "soft", season: "auto", border: "spin", glitch: "#00e5ff", rCard: 4, rBtn: 2, rAv: 50, cursor: "cross" },
     colorways: [], // the colour sets this person saved: [{ name, c: [main, secondary, highlight] }]
     music: { track: "phonk", title: "", artist: "", src: "", soundcloud: "", gainDb: 0, lufs: null, lyrics: "", lyricOffset: 0 },
     boot: [], enterText: "click to enter",
@@ -93,6 +93,33 @@
     if (text != null) n.textContent = text;
     return n;
   };
+  // Embedded players: only these sites, and the player's address is built here from the ID in the link, never copied from it.
+  const EMBED_HELP = "YouTube, Spotify, Twitch or SoundCloud link";
+  function embedFor(raw) {
+    let u; try { u = new URL(String(raw).trim()); } catch { return null; }
+    if (!/^https?:$/.test(u.protocol)) return null;
+    const host = u.hostname.replace(/^(www\.|m\.|music\.)/, ""), parts = u.pathname.split("/").filter(Boolean), id = /^[\w-]{3,64}$/;
+    if (host === "youtube.com" || host === "youtu.be") {
+      const list = u.searchParams.get("list"), v = host === "youtu.be" ? parts[0] : parts[0] === "watch" ? u.searchParams.get("v") : ["shorts", "embed", "live"].includes(parts[0]) ? parts[1] : "";
+      if (v && id.test(v)) return { kind: "video", label: "YouTube video", src: `https://www.youtube-nocookie.com/embed/${v}` };
+      if (list && id.test(list)) return { kind: "video", label: "YouTube playlist", src: `https://www.youtube-nocookie.com/embed/videoseries?list=${list}` };
+      return null;
+    }
+    if (host === "open.spotify.com") {
+      const i = parts[0] && parts[0].startsWith("intl-") ? 1 : 0, type = parts[i], pid = parts[i + 1];
+      if (!["track", "album", "playlist", "episode", "show", "artist"].includes(type) || !pid || !/^[A-Za-z0-9]{10,40}$/.test(pid)) return null;
+      return { kind: type === "track" || type === "episode" ? "spotify-s" : "spotify-l", label: `Spotify ${type}`, src: `https://open.spotify.com/embed/${type}/${pid}` };
+    }
+    if (host === "twitch.tv") {
+      if (parts[0] === "videos" && /^\d{3,12}$/.test(parts[1] || "")) return { kind: "video", label: "Twitch video", src: `https://player.twitch.tv/?video=${parts[1]}&parent=${location.hostname}&autoplay=false` };
+      if (/^[A-Za-z0-9_]{3,25}$/.test(parts[0] || "")) return { kind: "video", label: `Twitch: ${parts[0]}`, src: `https://player.twitch.tv/?channel=${parts[0]}&parent=${location.hostname}&muted=true&autoplay=false` };
+      return null;
+    }
+    if (host === "soundcloud.com" && parts.length >= 1 && parts.every((x) => /^[\w.%-]{1,100}$/.test(x))) {
+      return { kind: "soundcloud", label: "SoundCloud", src: `https://w.soundcloud.com/player/?url=${encodeURIComponent(`https://soundcloud.com/${parts.join("/")}`)}&visual=false&show_teaser=false` };
+    }
+    return null;
+  }
   const safeUrl = (u) => {
     try { const x = new URL(u, location.href); return /^https?:$/.test(x.protocol) ? x.href : "#"; } catch { return "#"; }
   };
@@ -134,6 +161,8 @@
     socials: [["square", "Boxed"], ["bare", "Icon only"]],
     enter: [["blur", "Flash"], ["rise", "Rise"], ["drop", "Drop"], ["zoom", "Zoom"], ["flip", "Flip"], ["glitch", "Glitch"], ["spin", "Spin"], ["fade", "Fade"], ["soft", "Soft"], ["pop", "Pop"]],
     // What the floating particles are.
+    // Falling weather for the time of year, on top of the particles above.
+    season: [["auto", "Follow the season"], ["snow", "Snow"], ["leaves", "Autumn leaves"], ["blossom", "Spring blossom"], ["fireflies", "Summer fireflies"], ["off", "Off"]],
     particles: [["embers", "Embers"], ["sparkles", "Sparkles"], ["bubbles", "Bubbles"], ["petals", "Petals"], ["ash", "Ash"], ["hearts", "Hearts"]],
     // how the name, the tagline and the bio move, and how the card moves with the beat
     nameFx: [["glitch", "Glitch"], ["shimmer", "Shimmer"], ["wave", "Wave"], ["pulse", "Beat pulse"], ["none", "Still"]],
@@ -172,6 +201,18 @@
     }
     return true;
   }
+  // A font the page's owner uploaded (one per page): picked as the name font or the text font with the value "__custom".
+  const CUSTOM_FONT = "__custom";
+  const customFontSrc = (st) => (st && st.customFont && /^\/api\/font\?v=[a-z0-9]+$/.test(String(st.customFont.src)) ? st.customFont.src : "");
+  let customFace = null, customFaceSrc = "";
+  function loadCustomFont(src) {
+    if (customFaceSrc === src) return;
+    customFaceSrc = src;
+    if (customFace) { try { document.fonts.delete(customFace); } catch {} }
+    const f = new FontFace("BioCustom", `url(${src})`, { display: "swap" });
+    customFace = f;
+    f.load().then(() => { if (customFace === f) document.fonts.add(f); }).catch(() => {});
+  }
   // Saves from before the corner sliders encoded roundness in the style names (soft, rounded,
   // pill, round…). Turn those into slider values so nothing changes shape when they load.
   // The blank starting profile every non-admin page begins from (the admin's comes from config.js).
@@ -203,8 +244,9 @@
     if (/^#[0-9a-f]{6}$/i.test(st.actColor)) root.style.setProperty("--act-c", st.actColor); else root.style.removeProperty("--act-c");
     document.body.classList.toggle("no-act-stripe", st.actStripe === false);
     root.style.setProperty("--glitch", /^#[0-9a-f]{6}$/i.test(st.glitch) ? st.glitch : DEFAULTS.style.glitch);
-    root.style.setProperty("--display", `"${useFont(st.nameFont) ? st.nameFont : "Space Grotesk"}", sans-serif`);
-    root.style.setProperty("--mono", `"${useFont(st.bodyFont) ? st.bodyFont : "JetBrains Mono"}", ui-monospace, monospace`);
+    const fam = (n, d) => (n === CUSTOM_FONT && customFontSrc(st) ? (loadCustomFont(customFontSrc(st)), "BioCustom") : useFont(n) ? n : d);
+    root.style.setProperty("--display", `"${fam(st.nameFont, "Space Grotesk")}", sans-serif`);
+    root.style.setProperty("--mono", `"${fam(st.bodyFont, "JetBrains Mono")}", ui-monospace, monospace`);
   }
   // Plays the card's entrance again, to preview it from settings.
   function replayEnter() {
@@ -445,6 +487,20 @@
       links.append(a);
     });
 
+    // embedded players: rebuilt only when the list changes, so a playing video is not restarted by an unrelated edit
+    const embs = sh.embeds === false || EMBED ? [] : (P.embeds || []).slice(0, 3).map((e) => embedFor(e && e.url)).filter(Boolean);
+    const ek = embs.map((e) => e.src).join("|"), box = $("embeds");
+    if (box.dataset.key !== ek) {
+      box.dataset.key = ek; box.replaceChildren();
+      embs.forEach((e) => {
+        const f = document.createElement("iframe");
+        f.src = e.src; f.title = e.label; f.loading = "lazy"; f.dataset.kind = e.kind;
+        f.allow = "encrypted-media; fullscreen; picture-in-picture; clipboard-write"; f.setAttribute("allowfullscreen", ""); f.referrerPolicy = "strict-origin-when-cross-origin";
+        box.append(f);
+      });
+    }
+    box.hidden = embs.length === 0;
+
     const lines = (P.bio || []).filter(Boolean);
     $("bio").hidden = !sh.bio || lines.length === 0;
     const bioNow = `${bioFxKind()}|${lines.join("\n")}`;
@@ -458,7 +514,7 @@
     $("track-artist").textContent = broken ? sc.error : t ? t.artist : m.track === "off" ? "" : m.artist || "";
     $("track-artist").classList.toggle("bad", !!broken);
     $("enter-text").textContent = P.enterText || "click to enter";
-    const wantSteam = steamWanted(), wantLive = wantSteam || twitchWanted();
+    const wantSteam = steamWanted(), wantLive = wantSteam || twitchWanted() || lastfmWanted();
     if (!sh.presence) { $("status").hidden = true; if (!wantLive) $("activity").hidden = true; }
     else if (presenceData) drawActivity();
     else if (P.discordId && presenceTimer === null) loadPresence();
@@ -466,6 +522,8 @@
     if (sk !== steamKey) { steamKey = sk; loadSteam(); } else if (wantLive && !sh.presence) drawActivity();
     const tk = twitchWanted() ? String(P.twitch.login).toLowerCase() : "";
     if (tk !== twitchKey) { twitchKey = tk; loadTwitch(); }
+    const fk = lastfmWanted() ? String(P.lastfm.user).toLowerCase() : "";
+    if (fk !== lastfmKey) { lastfmKey = fk; loadLastfm(); }
   }
 
   function tick() { if (fmt) $("time").textContent = fmt.format(new Date()); }
@@ -581,7 +639,8 @@
     const d = sample || (P.show.presence ? presenceData : null);
     const steam = !sample && steamWanted() && steamData && steamData.game ? steamData : null;
     const live = !sample && twitchWanted() && twitchData && twitchData.live ? twitchData : null;
-    if (!d && !steam && !live) { const b = $("activity"); b.replaceChildren(); b.hidden = true; return; }
+    const fm = !sample && lastfmWanted() && lastfmData && lastfmData.track ? lastfmData.track : null;
+    if (!d && !steam && !live && !fm) { const b = $("activity"); b.replaceChildren(); b.hidden = true; return; }
     const acts = d && Array.isArray(d.activities) ? d.activities : [];
     // status dot
     if (!sample && d) {
@@ -621,6 +680,11 @@
     if (d && d.listening_to_spotify && d.spotify && d.spotify.song) {
       const sp = d.spotify, ts = sp.timestamps || {};
       cards.push(card(`playing <b>${esc(sp.song)}</b> on Spotify`, sp.album_art_url, "", [`by ${(sp.artist || "").replace(/;/g, ",")}`, sp.album ? `on ${sp.album}` : ""], timer(ts.start, ts.end)));
+    }
+    // a song scrobbled to Last.fm, unless Discord already shows the same one from Spotify
+    if (fm && !(d && d.listening_to_spotify && d.spotify && String(d.spotify.song || "").toLowerCase() === fm.title.toLowerCase())) {
+      const fc = card(`listening to <b>${esc(fm.title)}</b> on Last.fm`, fm.art, "", [fm.artist ? `by ${fm.artist}` : "", fm.album ? `on ${fm.album}` : ""], null);
+      cards.push(fc);
     }
     // everything else they are doing
     acts.filter((a) => a.type !== 4 && !(a.id === "spotify:1" || (a.type === 2 && a.name === "Spotify"))).slice(0, 2).forEach((a) => {
@@ -673,7 +737,7 @@
   async function loadPresence() {
     clearInterval(presenceTimer); presenceTimer = null;
     clearInterval(clockTimer); clockTimer = null;
-    if (!P.discordId || !P.show.presence) { presenceData = null; $("status").hidden = true; if (steamData || twitchData) drawActivity(); else $("activity").hidden = true; return; }
+    if (!P.discordId || !P.show.presence) { presenceData = null; $("status").hidden = true; if (steamData || twitchData || lastfmData) drawActivity(); else $("activity").hidden = true; return; }
     presenceData = null;
     await pullPresence();
     // Lanyard is asked again every 20 seconds, while the page is in view (examples on another page don't poll).
@@ -694,7 +758,7 @@
   }
   function loadSteam() {
     clearInterval(steamTimer); steamTimer = null;
-    if (!steamWanted() || EMBED) { steamData = null; if (!P.show.presence && !twitchWanted()) $("activity").hidden = true; else drawActivity(); return; }
+    if (!steamWanted() || EMBED) { steamData = null; if (!P.show.presence && !twitchWanted() && !lastfmWanted()) $("activity").hidden = true; else drawActivity(); return; }
     pullSteam();
     steamTimer = setInterval(() => { if (!document.hidden) pullSteam(); }, 30000);
   }
@@ -711,9 +775,26 @@
   }
   function loadTwitch() {
     clearInterval(twitchTimer); twitchTimer = null;
-    if (!twitchWanted() || EMBED) { twitchData = null; if (!P.show.presence && !steamWanted()) $("activity").hidden = true; else drawActivity(); return; }
+    if (!twitchWanted() || EMBED) { twitchData = null; if (!P.show.presence && !steamWanted() && !lastfmWanted()) $("activity").hidden = true; else drawActivity(); return; }
     pullTwitch();
     twitchTimer = setInterval(() => { if (!document.hidden) pullTwitch(); }, 60000);
+  }
+  // ── Last.fm: the song the page's owner is scrobbling right now ──
+  let lastfmData = null, lastfmTimer = null, lastfmKey = "";
+  const lastfmWanted = () => !!(P.lastfm && P.lastfm.on && /^[A-Za-z][A-Za-z0-9_-]{1,14}$/.test(String(P.lastfm.user || "")));
+  async function pullLastfm() {
+    try {
+      const r = await fetch(`/api/lastfm${Q}`);
+      const d = await r.json().catch(() => null);
+      lastfmData = d && d.on && !d.error ? d : null;
+      drawActivity();
+    } catch {}
+  }
+  function loadLastfm() {
+    clearInterval(lastfmTimer); lastfmTimer = null;
+    if (!lastfmWanted() || EMBED) { lastfmData = null; if (!P.show.presence && !steamWanted() && !twitchWanted()) $("activity").hidden = true; else drawActivity(); return; }
+    pullLastfm();
+    lastfmTimer = setInterval(() => { if (!document.hidden) pullLastfm(); }, 30000);
   }
 
   // ── WebGL backgrounds ─────────────────────────────────────
@@ -1158,6 +1239,19 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     else parts.push({ ...base, x: Math.random() * W, y: H + 8, vx: (Math.random() - 0.5) * 0.4, vy: -(0.5 + Math.random() * 1.4) * depth,
       decay: 0.0025 + Math.random() * 0.0035, c: col(), s: (0.7 + Math.random() * 1.4) * depth });
   }
+  // Seasonal weather: natural colours (not the page's), falling or drifting on its own, separate from the chosen particles.
+  const seasonNow = () => { const m = new Date().getMonth(); return m === 11 || m < 2 ? "snow" : m < 5 ? "blossom" : m < 8 ? "fireflies" : "leaves"; };
+  const seasonKind = () => { const k = document.body.dataset.season || "auto"; return k === "off" ? "" : k === "auto" ? seasonNow() : k; };
+  function spawnSeason(kind) {
+    const W = innerWidth, H = innerHeight, depth = 0.5 + Math.random();
+    const base = { g: 0, drag: 1, life: 1, ember: true, season: true, ph: Math.random() * 6.283, age: 0, rot: Math.random() * 6.283, vr: (Math.random() - 0.5) * 0.05 };
+    if (kind === "snow") parts.push({ ...base, x: Math.random() * (W + 80) - 40, y: -10, vx: 0.1 + Math.random() * 0.25, vy: (0.35 + Math.random() * 0.8) * depth, decay: 0.0016 + Math.random() * 0.0014, c: "#ffffff", s: 1.2 + Math.random() * 2.6 * depth, shape: "snow" });
+    else if (kind === "leaves") parts.push({ ...base, x: Math.random() * (W + 160) - 40, y: -14, vx: 0.5 + Math.random() * 0.7, vy: (0.5 + Math.random() * 0.9) * depth, decay: 0.002 + Math.random() * 0.0016,
+      c: ["#d9531e", "#e8a317", "#b5381f", "#8c5a1c", "#c97a2b"][(Math.random() * 5) | 0], s: 5 + Math.random() * 5 * depth, shape: "leaf", vr: (Math.random() - 0.5) * 0.1 });
+    else if (kind === "blossom") parts.push({ ...base, x: Math.random() * (W + 120) - 60, y: -12, vx: 0.3 + Math.random() * 0.5, vy: (0.4 + Math.random() * 0.8) * depth, decay: 0.002 + Math.random() * 0.0018,
+      c: ["#ffc2d6", "#ffd9e6", "#ffffff", "#f7a8c4"][(Math.random() * 4) | 0], s: 3.5 + Math.random() * 4, shape: "petal" });
+    else parts.push({ ...base, x: Math.random() * W, y: H * (0.35 + Math.random() * 0.65), vx: (Math.random() - 0.5) * 0.3, vy: (Math.random() - 0.5) * 0.25, decay: 0.0028 + Math.random() * 0.002, c: Math.random() < 0.8 ? "#d8ff5a" : "#fff2a0", s: 0.9 + Math.random() * 1.1 }); // fireflies glow in place
+  }
   function drawShape(p, alpha) {
     const r = p.s;
     fxc.save(); fxc.translate(p.x, p.y); fxc.rotate(p.rot || 0); fxc.globalAlpha = alpha;
@@ -1176,6 +1270,11 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       fxc.fillStyle = "rgba(255,255,255,.18)"; fxc.beginPath(); fxc.ellipse(-r * 0.2, -r * 0.1, r * 0.5, r * 0.2, 0, 0, 6.283); fxc.fill();
     } else if (p.shape === "ash") {
       fxc.fillStyle = p.c; fxc.beginPath(); fxc.ellipse(0, 0, r, r * 0.7, 0, 0, 6.283); fxc.fill();
+    } else if (p.shape === "snow") {
+      fxc.fillStyle = "#fff"; fxc.globalAlpha = alpha * 0.85; fxc.beginPath(); fxc.arc(0, 0, r, 0, 6.283); fxc.fill();
+    } else if (p.shape === "leaf") {
+      fxc.fillStyle = p.c; fxc.beginPath(); fxc.moveTo(-r, 0); fxc.quadraticCurveTo(0, -r * 0.95, r, 0); fxc.quadraticCurveTo(0, r * 0.95, -r, 0); fxc.fill();
+      fxc.strokeStyle = "rgba(0,0,0,.28)"; fxc.lineWidth = 0.8; fxc.beginPath(); fxc.moveTo(-r, 0); fxc.lineTo(r * 0.85, 0); fxc.stroke();
     } else if (p.shape === "heart") {
       fxc.fillStyle = p.c; fxc.beginPath(); fxc.moveTo(0, r * 0.9);
       fxc.bezierCurveTo(-r * 1.3, r * 0.1, -r * 0.8, -r * 0.9, 0, -r * 0.35); fxc.bezierCurveTo(r * 0.8, -r * 0.9, r * 1.3, r * 0.1, 0, r * 0.9); fxc.fill();
@@ -1199,10 +1298,12 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const emb = amount("amt", "embers"), kind = document.body.dataset.particles || "embers";
     const want = (0.18 + level * 0.6) * emb * dt * (kind === "embers" ? 1 : 0.6);
     for (let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0); n > 0 && !reduced && P.fx.embers && parts.length < 220 * Math.max(1, emb); n--) spawn(kind);
+    const season = reduced ? "" : seasonKind(), sAmt = amount("amt", "season");
+    if (season && sAmt > 0) { const w = 0.1 * sAmt * dt; for (let n = Math.floor(w) + (Math.random() < w % 1 ? 1 : 0); n > 0 && parts.length < 260 * Math.max(1, sAmt); n--) spawnSeason(season); }
     for (let i = parts.length - 1; i >= 0; i--) {
       const p = parts[i];
       p.life -= p.decay * dt;
-      if (p.life <= 0 || (p.ember && !P.fx.embers)) { parts.splice(i, 1); continue; }
+      if (p.life <= 0 || (p.ember && !p.season && !P.fx.embers)) { parts.splice(i, 1); continue; }
       if (p.ring) {
         p.r += p.vr * dt; p.vr *= Math.pow(0.93, dt);
         fxc.globalAlpha = Math.max(0, p.life) * 0.7; fxc.strokeStyle = p.c; fxc.lineWidth = 1 + p.life * 2;
@@ -1219,7 +1320,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.g * dt; const d = Math.pow(p.drag, dt); p.vx *= d; if (!p.ember) p.vy *= d;
       if (p.shape) {
         if (p.still) { p.vx *= 0.9; p.vy = p.shape === "star" ? -0.03 : p.vy; }
-        fxc.globalCompositeOperation = p.shape === "petal" || p.shape === "ash" ? "source-over" : "lighter";
+        fxc.globalCompositeOperation = p.shape === "petal" || p.shape === "ash" || p.shape === "leaf" || p.shape === "snow" ? "source-over" : "lighter";
         drawShape(p, alpha);
         continue;
       }
@@ -1236,18 +1337,32 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   // ── swipe the card to the right: the page's focus moves to the lyrics, which grow to fill the space the card leaves ──
   let lyricFocus = false, sw = null;
   const wideEnough = () => innerWidth >= 1041;
-  const cardShift = () => Math.max(0, innerWidth / 2 - 246); // how far the card moves to sit close against the right edge
+  // wide screens: the card moves to sit close against the right edge; phones: it slides right off the screen
+  const cardShift = () => wideEnough() ? Math.max(0, innerWidth / 2 - 246) : innerWidth;
+  // phones: how far the lyrics must travel down/up to sit in the middle of the screen (measured with the page at rest)
+  function aimLyrics() {
+    if (wideEnough()) return;
+    const el = $("lyrics"), p = parseFloat(getComputedStyle(root).getPropertyValue("--lyric-p")) || 0, cur = parseFloat(root.style.getPropertyValue("--ly-dy")) || 0;
+    const r = el.getBoundingClientRect(), restCenter = r.top + r.height / 2 - cur * p;
+    root.style.setProperty("--ly-dy", Math.round(innerHeight / 2 - restCenter) + "px");
+  }
   function setLyricFocus(on) {
-    if (on && (EMBED || JOIN || !wideEnough() || $("lyrics").hidden)) on = false; // no lyrics, or no room: nothing to focus on
+    if (on && (EMBED || JOIN || $("lyrics").hidden)) on = false; // no lyrics: nothing to focus on
+    if (on) { if (!wideEnough()) scrollTo(0, 0); aimLyrics(); }
     lyricFocus = on;
     document.body.classList.toggle("lyric-focus", on);
     root.style.setProperty("--lyric-p", on ? "1" : "0"); // the page eases there on its own
   }
-  setInterval(() => { if (lyricFocus && ($("lyrics").hidden || !wideEnough())) setLyricFocus(false); }, 400);
-  tilt.addEventListener("pointerdown", (e) => {
-    if (EMBED || JOIN || e.button > 0 || !wideEnough() || $("lyrics").hidden || e.target.closest("a, button, input, textarea, select, canvas, #play")) return;
+  setInterval(() => { if (lyricFocus && $("lyrics").hidden) setLyricFocus(false); }, 400);
+  const startSwipe = (e) => {
+    if (EMBED || JOIN || e.button > 0 || $("lyrics").hidden || e.target.closest("a, button, input, textarea, select, canvas, #play")) return;
+    if (!wideEnough()) aimLyrics();
     sw = { id: e.pointerId, x: e.clientX, y: e.clientY, drag: false, dx: 0 };
-  });
+  };
+  tilt.addEventListener("pointerdown", startSwipe);
+  // on a phone the card is off screen while the lyrics are up, so a swipe anywhere on the page brings it back
+  addEventListener("pointerdown", (e) => { if (lyricFocus && !wideEnough() && !tilt.contains(e.target) && !panel.contains(e.target)) startSwipe(e); });
+  $("lyric-close").addEventListener("click", () => setLyricFocus(false));
   addEventListener("pointermove", (e) => {
     if (!sw || e.pointerId !== sw.id) return;
     const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
@@ -1559,40 +1674,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     return loudnessOf([...Array(Math.min(2, buf.numberOfChannels)).keys()].map((c) => buf.getChannelData(c)));
   }
   // The same measurement on raw samples (one or two channels of 48 kHz audio).
-  function loudnessOf(chs) {
-    const hop = 4800, hops = Math.floor((chs[0] ? chs[0].length : 0) / hop);
-    const energy = new Float64Array(Math.max(hops, 1));
-    let peak = 0;
-    for (let c = 0; c < chs.length; c++) {
-      const x = chs[c];
-      let a1 = 0, a2 = 0, b1 = 0, b2 = 0; // filter state: shelf, then high-pass
-      for (let h = 0, i = 0; h < hops; h++) {
-        let sum = 0;
-        for (const end = i + hop; i < end; i++) {
-          const v = x[i], av = v < 0 ? -v : v;
-          if (av > peak) peak = av;
-          const y = 1.53512485958697 * v + a1;
-          a1 = -2.69169618940638 * v + 1.69065929318241 * y + a2;
-          a2 = 1.19839281085285 * v - 0.73248077421585 * y;
-          const z = y + b1;
-          b1 = -2 * y + 1.99004745483398 * z + b2;
-          b2 = y - 0.99007225036621 * z;
-          sum += z * z;
-        }
-        energy[h] += sum / hop;
-      }
-    }
-    if (chs.length === 1) for (let h = 0; h < hops; h++) energy[h] *= 2; // mono plays from both speakers
-    const blocks = [];
-    for (let h = 0; h + 4 <= hops; h++) blocks.push((energy[h] + energy[h + 1] + energy[h + 2] + energy[h + 3]) / 4);
-    const lufs = (e) => -0.691 + 10 * Math.log10(e);
-    const mean = (a) => a.reduce((n, v) => n + v, 0) / a.length;
-    const loud = blocks.filter((e) => e > 0 && lufs(e) > -70);
-    if (!loud.length) throw new Error("silent");
-    const gate = lufs(mean(loud)) - 10;
-    const kept = loud.filter((e) => lufs(e) > gate);
-    return { lufs: lufs(mean(kept.length ? kept : loud)), peakDb: 20 * Math.log10(peak || 1e-6) };
-  }
+  const { loudnessOf } = window.BioLib; // the same measurement on raw samples (public/lib.js)
   // SoundCloud's player lives in another site's frame, so its sound can't be reached from the page. The one honest way to
   // measure it is to let the visitor share this tab's audio with the page for a moment: it is measured, never stored or sent.
   // begin() starts the song once sharing is on; tick(n) reports each second. Throws "unsupported", "declined" or "noaudio".
@@ -1935,7 +2017,11 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     accent = [0, 1, 2].map((i) => ok((P.accent || [])[i], DEFAULTS.accent[i]));
     accent.forEach((c, i) => root.style.setProperty(`--c${i + 1}`, c));
     const ck = (P.style || {}).cursor;
-    root.style.setProperty("--cursor", cursorCss(STYLE_OPTS.cursor.some((o) => o[0] === ck) ? ck : "cross", accent[0], accent[2]));
+    const cc = (P.style || {}).customCursor;
+    if (cc && /^\/api\/image\?v=[a-z0-9]+$/.test(String(cc.src)) && ck !== "none" && ck !== "system") { // the owner's own picture, kept small so every browser accepts it
+      const w = Math.max(8, Math.min(64, Number(cc.w) || 32)), h = Math.max(8, Math.min(64, Number(cc.h) || 32));
+      root.style.setProperty("--cursor", `url("${cc.src}") ${cc.hot === "c" ? Math.round(w / 2) : 0} ${cc.hot === "c" ? Math.round(h / 2) : 0}, auto`);
+    } else root.style.setProperty("--cursor", cursorCss(STYLE_OPTS.cursor.some((o) => o[0] === ck) ? ck : "cross", accent[0], accent[2]));
     grad = vc.createLinearGradient(0, 0, 0, viz.height); // bright at the tips, main colour at the middle
     grad.addColorStop(0, accent[2]); grad.addColorStop(0.5, accent[0]); grad.addColorStop(1, accent[2]);
     bg.colors();
@@ -1977,20 +2063,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   // ── readable colours: text, icons and fills follow what is actually on screen ──
   // Whatever the colours and background, text must stay readable: it flips to dark on a light backdrop, accent colours
   // that would vanish are moved toward light or dark, and text on an accent fill picks black or white.
-  const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
-  const rgbOf = (hex) => { const n = parseInt(String(hex).replace("#", ""), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
-  const lumHex = (hex) => { const [r, g, b] = rgbOf(hex); return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); };
-  const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-  // The colour moved toward white (on a dark surface) or black (on a light one) until it reads, or itself if it already does.
-  function readable(hex, Yb, want) {
-    if (ratio(lumHex(hex), Yb) >= want) return hex;
-    const c0 = rgbOf(hex), tgt = Yb < 0.18 ? 255 : 0;
-    for (let t = 0.1; t <= 1.001; t += 0.1) {
-      const out = "#" + c0.map((v) => Math.round(v + (tgt - v) * t).toString(16).padStart(2, "0")).join("");
-      if (ratio(lumHex(out), Yb) >= want) return out;
-    }
-    return tgt ? "#ffffff" : "#000000";
-  }
+  const { lin, rgbOf, lumHex, ratio, readable } = window.BioLib; // (public/lib.js)
   // [brightness, how opaque] of each card style, to work out what the text actually sits on
   const CARD_BEHIND = { glass: [0.002, 0.72], solid: [0.003, 1], outline: [0, 0.28], neon: [0.002, 0.72], soft: [0.007, 0.64], bare: [0, 0], aqua: [1, 0.24], bubble: [1, 0.1], gothic: [0.002, 0.95], paper: [1, 1] };
   const probe = document.createElement("canvas"); probe.width = 16; probe.height = 9;
@@ -2718,7 +2791,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
   // Each entry: a settings section, when its items were added, and which items ("*" = the whole section). An item is new for
   // someone while it was added after the last time they opened that section; before they have opened it, after their
   // starting point (everybody 6am on 14 Nov 2026 UTC, except the admin, who only gets what came with the new styles).
-  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z", T_SHARE = "2026-11-14T17:40:00Z", T_NEW3 = "2026-11-14T21:38:00Z", T_NEW4 = "2026-11-14T21:50:00Z", T_NEW5 = "2026-11-15T01:20:00Z";
+  const T_STYLES = "2026-11-14T16:10:00Z", T_AFTER = "2026-11-14T16:25:00Z", T_SHARE = "2026-11-14T17:40:00Z", T_NEW3 = "2026-11-14T21:38:00Z", T_NEW4 = "2026-11-14T21:50:00Z", T_NEW5 = "2026-11-15T01:20:00Z", T_NEW6 = "2026-11-15T01:40:00Z";
   const NAME_FONTS_NEW = ["Syncopate", "Michroma", "Audiowide", "Bungee", "Fredoka", "Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Cinzel", "Cinzel Decorative", "UnifrakturCook", "Pirata One"];
   const TEXT_FONTS_NEW = ["Quicksand", "Nunito", "Comfortaa", "Poppins", "Manrope", "Fredoka", "Cormorant Garamond", "IM Fell English", "Cinzel"];
   const NEWS = [
@@ -2747,6 +2820,12 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     ["discord", T_NEW4, ["feat:twitch"]],
     ["account", T_NEW5, ["feat:install"]],
     ["history", T_NEW3, ["feat:history"]],
+    ["discord", T_NEW6, ["feat:lastfm"]],
+    ["links", T_NEW6, ["feat:embeds"]],
+    ["style.cursor", T_NEW6, ["feat:customcursor"]],
+    ["style.name", T_NEW6, ["feat:customfont"]],
+    ["style.text", T_NEW6, ["feat:customfont"]],
+    ["bg", T_NEW6, ["feat:season"]],
   ];
   const FOLD_ID = { "Colours": "style.colours", "Card": "style.card", "Name": "style.name", "Text font": "style.text", "Buttons": "style.buttons",
     "Discord activity": "style.act", "Text effects": "style.texteffects", "Cursor": "style.cursor", "Intro": "style.intro", "Entrance": "style.entrance" };
@@ -2959,6 +3038,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     taglineFx: (v) => el("div", `pv-tag pv-tag-${v}`, "@you // hi"),
     bioFx: (v) => el("div", `pv-bio pv-bio-${v}`, "> hello"),
     react: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-card pv-card-glass pv-react pv-react-${v}`)); return d; },
+    season: (v) => { const d = el("div", "pv-stage"); d.append(el("div", "pv-part", { auto: "❅ ❀ ✦ ❦", snow: "❄ ❅ ❆", leaves: "🍂 🍁", blossom: "❀ ✿", fireflies: "✦ ·  ✦", off: "none" }[v])); return d; },
     particles: (v) => { const d = el("div", "pv-stage"); d.append(el("div", `pv-part pv-part-${v}`, { embers: "· ∙ ·", sparkles: "✦ ✧", bubbles: "○ ◦", petals: "❀", ash: "· ˙", hearts: "♥ ♡" }[v])); return d; },
     act: (v) => PREVIEW.card(v === "same" ? ((P.style || {}).card || "glass") : v),
     intro: (v) => {
@@ -2998,6 +3078,100 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       b.addEventListener("click", () => { (P.style = P.style || clone(DEFAULTS.style))[key] = n; [...box.children].forEach((c) => c.setAttribute("aria-pressed", String(c === b))); changed(); });
       box.append(b);
     });
+    return box;
+  };
+  // Upload your own font (.woff2, .woff, .ttf, .otf up to 2 MB): one per page, then used as the name font and/or the text font.
+  const FONT_TYPES = { woff2: "font/woff2", woff: "font/woff", ttf: "font/ttf", otf: "font/otf" };
+  const unpressTiles = (box) => { const t = box.parentElement && box.parentElement.querySelectorAll(".font-tiles .ftile"); if (t) t.forEach((x) => x.setAttribute("aria-pressed", "false")); };
+  const customFontRow = (key) => {
+    const box = el("div", "custom-font");
+    const draw = () => {
+      box.replaceChildren();
+      const st = P.style = P.style || clone(DEFAULTS.style), src = customFontSrc(st);
+      const file = el("input"); file.type = "file"; file.accept = ".woff2,.woff,.ttf,.otf,font/*"; file.hidden = true;
+      const note = el("small", "", "");
+      const up = el("button", "btn", src ? "Replace your font…" : "Upload your own font…"); up.type = "button"; up.addEventListener("click", () => file.click());
+      file.addEventListener("change", async () => {
+        const f = file.files[0]; if (!f) return;
+        const ext = (f.name.split(".").pop() || "").toLowerCase(), type = FONT_TYPES[ext];
+        if (!type) { note.textContent = "Use a .woff2, .woff, .ttf or .otf file."; return; }
+        if (f.size > 2 * 1024 * 1024) { note.textContent = "Fonts can be up to 2 MB."; return; }
+        note.textContent = "uploading…";
+        try {
+          const r = await fetch("/api/font", { method: "PUT", headers: { "content-type": type }, body: f }), d = await r.json().catch(() => ({}));
+          if (!r.ok) { note.textContent = d.error || "Upload failed."; return; }
+          st.customFont = { src: d.src, name: f.name.replace(/\.[^.]+$/, "").slice(0, 40) };
+          st[key] = CUSTOM_FONT;
+          changed(); applyStyle(); const holder = box.parentElement; draw(); if (holder) unpressTiles(box);
+        } catch { note.textContent = "Upload failed."; }
+      });
+      box.append(file, up);
+      if (src) {
+        const use = el("button", "ftile", `Use: ${st.customFont.name || "your font"}`); use.type = "button"; use.style.fontFamily = `"BioCustom", sans-serif`; loadCustomFont(src);
+        use.setAttribute("aria-pressed", String(st[key] === CUSTOM_FONT));
+        use.addEventListener("click", () => { st[key] = CUSTOM_FONT; changed(); applyStyle(); draw(); unpressTiles(box); });
+        const rm = el("button", "btn", "Remove"); rm.type = "button";
+        rm.addEventListener("click", () => { delete st.customFont; if (st.nameFont === CUSTOM_FONT) st.nameFont = DEFAULTS.style.nameFont; if (st.bodyFont === CUSTOM_FONT) st.bodyFont = DEFAULTS.style.bodyFont; changed(); applyStyle(); draw(); });
+        box.append(use, rm);
+      }
+      box.append(note);
+    };
+    draw();
+    return box;
+  };
+  // Your own cursor: any picture, shrunk to a small PNG (browsers only accept small cursors), used instead of the style above.
+  const customCursorRow = () => {
+    const box = el("div", "custom-font");
+    const draw = () => {
+      box.replaceChildren();
+      const st = P.style = P.style || clone(DEFAULTS.style), cc = st.customCursor;
+      const file = el("input"); file.type = "file"; file.accept = "image/png,image/jpeg,image/webp,image/gif"; file.hidden = true;
+      const note = el("small", "", "A small picture works best (it is shrunk to 32 pixels). Transparent PNGs look cleanest.");
+      const up = el("button", "btn", cc ? "Replace picture…" : "Upload a cursor picture…"); up.type = "button"; up.addEventListener("click", () => file.click());
+      file.addEventListener("change", async () => {
+        const f = file.files[0]; if (!f) return;
+        note.textContent = "uploading…";
+        try {
+          const bmp = await createImageBitmap(f), k = Math.min(1, 32 / Math.max(bmp.width, bmp.height));
+          const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+          const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(bmp, 0, 0, w, h);
+          const blob = await new Promise((res) => c.toBlob(res, "image/png"));
+          const r = await fetch("/api/image", { method: "PUT", headers: { "content-type": "image/png" }, body: blob }), d = await r.json().catch(() => ({}));
+          if (!r.ok) { note.textContent = d.error || "Upload failed."; return; }
+          st.customCursor = { src: d.src, w, h, hot: (cc && cc.hot) || "tl" };
+          changed(); applyTheme(); draw();
+        } catch { note.textContent = "That picture could not be read."; }
+      });
+      box.append(file, up);
+      if (cc) {
+        const hot = el("select"); [["tl", "Click point: top-left corner"], ["c", "Click point: centre"]].forEach(([v, l]) => { const o = el("option", "", l); o.value = v; hot.append(o); });
+        hot.value = cc.hot === "c" ? "c" : "tl"; hot.addEventListener("change", () => { cc.hot = hot.value; changed(); applyTheme(); });
+        const rm = el("button", "btn", "Remove"); rm.type = "button"; rm.addEventListener("click", () => { delete st.customCursor; changed(); applyTheme(); draw(); });
+        const prev = el("img", "cc-prev"); prev.src = cc.src; prev.alt = "";
+        box.append(prev, hot, rm);
+      }
+      box.append(note);
+    };
+    draw();
+    return box;
+  };
+  const embedsEditor = () => {
+    const box = el("div", "embeds-ed");
+    const draw = () => {
+      box.replaceChildren();
+      const list = P.embeds = Array.isArray(P.embeds) ? P.embeds : [];
+      list.forEach((e, i) => {
+        const row = el("div", "embed-row"), inp = el("input"), note = el("small", "", ""), rm = el("button", "btn icon", "✕");
+        inp.type = "url"; inp.placeholder = "https://www.youtube.com/watch?v=…"; inp.value = (e && e.url) || ""; inp.setAttribute("aria-label", `Embed ${i + 1} link`);
+        rm.type = "button"; rm.title = "Remove"; rm.setAttribute("aria-label", "Remove this embed");
+        const check = () => { const f = inp.value.trim() ? embedFor(inp.value) : null; note.textContent = !inp.value.trim() ? "" : f ? `✓ ${f.label}` : `Not recognised: use a ${EMBED_HELP}.`; note.classList.toggle("bad", !!inp.value.trim() && !f); };
+        inp.addEventListener("input", () => { list[i] = { url: inp.value.trim() }; check(); changed(); });
+        rm.addEventListener("click", () => { list.splice(i, 1); changed(); draw(); });
+        check(); row.append(inp, rm, note); box.append(row);
+      });
+      if (list.length < 3) { const add = el("button", "btn", "Add embed"); add.type = "button"; add.addEventListener("click", () => { list.push({ url: "" }); changed(); draw(); }); box.append(add); }
+    };
+    draw();
     return box;
   };
   const section = (title, ...kids) => {
@@ -3332,6 +3506,16 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         invOut.hidden = false; invNote.value = ""; invMsg.textContent = ""; drawInvites();
       } catch (e) { invMsg.textContent = e.message; }
     });
+    const migBtn = el("button", "btn", "Copy old data into D1"), migNote = el("small", "", ""); migBtn.type = "button";
+    migBtn.addEventListener("click", async () => {
+      migNote.className = ""; migNote.textContent = "copying…"; migBtn.disabled = true;
+      try {
+        const r = await fetch("/api/migrate", { method: "POST" }), d = await r.json().catch(() => ({}));
+        migNote.className = r.ok ? "good" : "bad";
+        migNote.textContent = r.ok ? `Done: ${d.copied} items copied (${d.skipped} left where they are: uploads and expired items).` : d.error || "Could not copy.";
+      } catch { migNote.className = "bad"; migNote.textContent = "Network error."; }
+      finally { migBtn.disabled = false; }
+    });
     const bkLite = el("a", "btn primary", "Download backup"), bkFull = el("a", "btn", "Download full backup (with uploads)");
     bkLite.href = "/api/backup"; bkFull.href = "/api/backup?uploads=1"; bkLite.setAttribute("download", ""); bkFull.setAttribute("download", "");
     const restoreUp = upload("Restore from a backup file", ".ndjson,.json,application/x-ndjson,application/json", async (f, note) => {
@@ -3353,6 +3537,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         (() => { const a = el("a", "btn primary", "Open the users page ↗"); a.href = "/users"; return a; })()),
       section("Backup", el("p", "muted", "A copy of everything the site stores: accounts (password hashes included), pages, setups, invites and settings. Keep the file private. The full backup also holds every uploaded song and picture, so it can be large."),
         pair(bkLite, bkFull), restoreUp.box,
+        el("p", "muted", "Small data (accounts, pages, settings, history) now lives in the D1 database. After the first deploy with D1, copy the old data over once; it is safe to run again."), migBtn, migNote,
         el("small", "", "Restoring puts every page, account and setting in the file back, replacing what is there now; anything not in the file is left alone. Logins aren't backed up, so everyone stays logged in only if their session survives. The site's free storage allows about 1,000 writes a day, so a large restore may need a second day.")),
       section("Previews", el("p", "muted", "The link-preview picture (Discord and others) and the list backgrounds on /users are drawn by each owner's browser when they save. Use these to draw them here from each saved page, for anyone whose are missing or out of date. Every kind of preview the site keeps is included, now and in future."), regenAll, prevNote),
     );
@@ -3442,7 +3627,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
 
     // what is shown
     const cardNames = [["uid", "UID tag"], ["views", "View count"], ["clock", "Location + clock"], ["avatar", "Picture"], ["handle", "@handle line"],
-      ["bio", "Bio"], ["presence", "Discord status and activity"], ["socials", "Social icons"], ["links", "Link buttons"],
+      ["bio", "Bio"], ["presence", "Discord status and activity"], ["socials", "Social icons"], ["links", "Link buttons"], ["embeds", "Embedded players"],
       ["player", "Music player"], ["lyrics", "Lyrics"]];
     const grid = el("div", "toggles");
     cardNames.forEach(([k, label]) => grid.append(toggle(label, () => P.show[k], (v) => (P.show[k] = v))));
@@ -3529,8 +3714,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
         group("Reacts to the beat", opt("react"), slider("Strength", () => amount("amt", "react", 3), (v) => ((P.amt = P.amt || {}).react = v), 0, 2.5, 0.05),
           el("small", "", "Follows the music when it plays through the page (the built-in tracks and your uploads). SoundCloud can't be listened to, so it doesn't drive this."))),
       fold("Picture", false, group("Shape", opt("avatar")), group("Ring around it", opt("ring"))),
-      fold("Name", false, group("Effect", opt("name")), group("Motion", opt("nameFx"), el("small", "", "Not everyone likes the glitch: Still turns off the glitch, the beat split and the entrance scramble.")), group("Second colour of the glitch", glitchRow, el("small", "", "The colour that splits off the name on the beat and when you hover it.")), group("Font", fontTiles("nameFont", NAME_FONTS))),
-      fold("Text font", false, el("p", "muted", "Used for everything except your name."), fontTiles("bodyFont", BODY_FONTS)),
+      fold("Name", false, group("Effect", opt("name")), group("Motion", opt("nameFx"), el("small", "", "Not everyone likes the glitch: Still turns off the glitch, the beat split and the entrance scramble.")), group("Second colour of the glitch", glitchRow, el("small", "", "The colour that splits off the name on the beat and when you hover it.")), group("Font", fontTiles("nameFont", NAME_FONTS), tagFeat(group("Your own font", customFontRow("nameFont")), "style.name", "feat:customfont"))),
+      fold("Text font", false, el("p", "muted", "Used for everything except your name."), fontTiles("bodyFont", BODY_FONTS), tagFeat(group("Your own font", customFontRow("bodyFont")), "style.text", "feat:customfont")),
       fold("Text effects", false, el("p", "muted", "How your tagline and bio move. The name's motion is under Name."),
         group("Tagline", opt("taglineFx")), group("Bio", opt("bioFx"))),
       fold("Buttons", false, group("Link buttons", opt("links")), group("Social icons", opt("socials"))),
@@ -3543,7 +3728,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       fold("Cursor", false, group("Cursor style", opt("cursor")),
         two(toggle("Sparkle trail behind the cursor", () => P.fx.trail !== false, (v) => (P.fx.trail = v)),
           toggle("Sparks when you click", () => P.fx.click !== false, (v) => (P.fx.click = v))),
-        el("small", "", "Hidden removes the cursor entirely, which pairs well with the trail.")),
+        el("small", "", "Hidden removes the cursor entirely, which pairs well with the trail."),
+        tagFeat(group("Your own cursor picture", customCursorRow()), "style.cursor", "feat:customcursor")),
       fold("Intro", false,
         toggle("“Click to enter” screen", () => P.show.enter !== false, (v) => (P.show.enter = v)),
         el("small", "", "Off drops the button: the intro (if you pick one) plays and your page appears by itself. Music then starts on the visitor's first click, since browsers block sound until they act."),
@@ -3651,8 +3837,8 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     const background = [
       section("Effect", sceneTiles),
       tuneBox, imgSec,
-      section("Overlays", fxGrid, group("Particle style", opt("particles")), sliders("amt", [["scan", "Scanline strength", 0, 3], ["grain", "Grain strength", 0, 3],
-        ["embers", "Particle amount", 0, 3], ["tilt", "Tilt strength", 0, 2], ["glow", "Card glow", 0, 2.5]]), resetAmt),
+      section("Overlays", fxGrid, group("Particle style", opt("particles")), tagFeat(group("Seasonal weather", opt("season"), el("small", "", "Snow in winter, blossom in spring, fireflies in summer, falling leaves in autumn. Off turns it off.")), "bg", "feat:season"), sliders("amt", [["scan", "Scanline strength", 0, 3], ["grain", "Grain strength", 0, 3],
+        ["embers", "Particle amount", 0, 3], ["season", "Seasonal amount", 0, 3], ["tilt", "Tilt strength", 0, 2], ["glow", "Card glow", 0, 2.5]]), resetAmt),
     ];
 
     // music
@@ -3858,6 +4044,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       suggest,
       section("Link buttons", el("p", "muted", "The big buttons on your card. Paste a link and its icon is picked for you; click the icon to change it."), listEditor("links", "link", "Add link button")),
       section("Social icons", el("p", "muted", "The small row of icons under your bio."), listEditor("socials", "social", "Add social icon")),
+      tagFeat(section("Embedded players", el("p", "muted", `Show a video, playlist or song right on your card (up to 3). Paste a ${EMBED_HELP}.`), embedsEditor()), "links", "feat:embeds"),
     ];
 
     // discord: link an account and choose what to copy from it
@@ -3919,6 +4106,27 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
     twIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); twFindIt(); } });
     const twitchSec = tagFeat(section("Twitch", el("p", "muted", "When your channel is live, a red “live now” card appears in the activity panel beside your card, with the stream's title, game and viewer count."),
       pair(twIn, twFind), twNote, toggle("Show when I'm live on Twitch", () => twt().on, (v) => (twt().on = v))), "discord", "feat:twitch");
+    // Last.fm: shows the song you are scrobbling right now
+    const lft = () => (P.lastfm = P.lastfm && typeof P.lastfm === "object" ? P.lastfm : { user: "", on: false });
+    const lfNote = el("small", "", lft().user ? `Using ${lft().user}.` : "");
+    const lfIn = el("input"); lfIn.type = "text"; lfIn.placeholder = "last.fm/user/you or your username"; lfIn.spellcheck = false; lfIn.value = lft().user || "";
+    const lfFind = el("button", "btn", "Find my profile"); lfFind.type = "button";
+    const lfFindIt = async () => {
+      const q = lfIn.value.trim();
+      if (!q) { lfNote.className = "bad"; lfNote.textContent = "Paste your Last.fm profile link or username first."; return; }
+      lfNote.className = ""; lfNote.textContent = "looking…"; lfFind.disabled = true;
+      try {
+        const r = await fetch(`/api/lastfm/resolve?q=${encodeURIComponent(q)}`), d = await r.json().catch(() => ({}));
+        if (d.configured === false) { lfNote.className = "bad"; lfNote.textContent = "Last.fm isn't switched on for this site yet: the admin needs to add a Last.fm API key (see the README)."; return; }
+        if (!r.ok || d.error) { lfNote.className = "bad"; lfNote.textContent = d.error || "Could not find that user."; return; }
+        lft().user = d.user; lfIn.value = d.user; lfNote.className = "good"; lfNote.textContent = `Found ${d.user}. In Last.fm, Settings → Privacy, keep "Hide recent listening information" off.`; changed();
+      } catch { lfNote.className = "bad"; lfNote.textContent = "Network error."; }
+      finally { lfFind.disabled = false; }
+    };
+    lfFind.addEventListener("click", lfFindIt);
+    lfIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); lfFindIt(); } });
+    const lastfmSec = tagFeat(section("Last.fm", el("p", "muted", "Show the song you are listening to right now, from your Last.fm scrobbles, in the activity panel beside your card. Works with any player that scrobbles to Last.fm."),
+      pair(lfIn, lfFind), lfNote, toggle("Show what I'm listening to on Last.fm", () => lft().on, (v) => (lft().on = v))), "discord", "feat:lastfm");
     const discordTab = [];
     if (D === null) {
       discordTab.push(el("p", "muted", "Loading…"));
@@ -4072,7 +4280,7 @@ float al=im>0.?clamp(max(col.r,max(col.g,col.b))*im,0.,1.):1.;gl_FragColor=vec4(
       section("Setup guide", el("p", "muted", "A short walk through name, picture, look and links."), (() => { const b = el("button", "btn", "Run the setup guide"); b.type = "button"; b.addEventListener("click", runWelcome); return b; })()),
     ];
 
-    discordTab.push(twitchSec, steamSec);
+    discordTab.push(twitchSec, steamSec, lastfmSec);
     // history: every save of this page, so any moment can be looked at or brought back
     const histList = el("div", "hist"), histNote = el("small", "", "");
     const histBanner = el("div", "hist-banner");

@@ -13,6 +13,10 @@
   // Stores the view count and the settings saved from the settings panel.
   // No id needed: wrangler creates the namespace on first deploy.
   "kv_namespaces": [{ "binding": "KV" }],
+  // Everything small (accounts, pages, settings, history, limits) lives in this D1 database; KV keeps only the uploads.
+  // After the first deploy with this, run the one-time copy of the old data: the admin panel → Backup → "Copy old data into D1"
+  // (or POST /api/migrate while logged in as admin).
+  "d1_databases": [{ "binding": "DB", "database_name": "biolink", "database_id": "89fce987-0868-4b16-83f8-3c3a0ccb0279" }],
 
   // The admin account: this username, with the ADMIN_PASSWORD secret as its password.
   // The admin's page is the one shown at "/".
